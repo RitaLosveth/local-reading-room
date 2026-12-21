@@ -934,13 +934,32 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         String path = book.getAbsolutePath();
         String favorite = Prefs.isFav(Prefs.FAV_SCOPE_NOVEL, path) ? "取消收藏" : "加入收藏";
         Prefs.NovelPosition position = Prefs.getNovelPosition(path);
-        String[] actions = position != null && position.finished ? new String[]{favorite, "文件信息", "标为在读"}
-                : new String[]{favorite, "文件信息"};
+        boolean done = position != null && position.finished;
+        List<String> actions = new ArrayList<>();
+        actions.add(favorite);
+        if (!done) actions.add("标为已读");
+        if (done) actions.add("标为在读");
+        if (position != null) actions.add("重置为未读");
+        actions.add("文件信息");
         AppDialogs.builder(ctx).setTitle(stripExtName(book.getName()))
-                .setItems(actions, (d, w) -> {
-                    if (w == 1) { ShelfText.fileDetails(ctx, book); return; }
-                    if (w == 2) {
+                .setItems(actions.toArray(new String[0]), (d, w) -> {
+                    String chosen = actions.get(w);
+                    if ("文件信息".equals(chosen)) { ShelfText.fileDetails(ctx, book); return; }
+                    if ("标为已读".equals(chosen)) {
+                        Prefs.markNovelFinished(path);
+                        rebuild();
+                        toast("已标为已读");
+                        return;
+                    }
+                    if ("标为在读".equals(chosen)) {
                         if (Prefs.clearNovelCompletion(path)) { rebuild(); toast("已标为在读"); }
+                        return;
+                    }
+                    if ("重置为未读".equals(chosen)) {
+                        Prefs.removeProgress(path);
+                        Prefs.unmarkRead(path);
+                        rebuild();
+                        toast("已重置为未读");
                         return;
                     }
                     boolean now = Prefs.toggleFav(Prefs.FAV_SCOPE_NOVEL, path);
@@ -1120,6 +1139,26 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         });
     }
 
+    private static int countFinished(List<File> files) {
+        int n = 0;
+        for (File f : files) {
+            Prefs.NovelPosition p = Prefs.getNovelPosition(f.getAbsolutePath());
+            if (p != null && p.finished) n++;
+        }
+        return n;
+    }
+
+    private static String folderSubtitle(PdfGrouping.Group fd, int done) {
+        String base = fd.files.size() + " 本小说";
+        if (done <= 0) return base;
+        return base + " · " + (done >= fd.files.size() ? "已读完" : "已读 " + done);
+    }
+
+    private static int folderPercent(int done, int total) {
+        if (!Prefs.isShowProgress() || total <= 0 || done <= 0) return -1;
+        return done >= total ? 100 : Math.min(99, done * 100 / total);
+    }
+
     private final class NovelAdapter extends BaseAdapter {
         private final boolean tiles;
         NovelAdapter(boolean tiles) { this.tiles = tiles; }
@@ -1195,6 +1234,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                         ViewGroup.LayoutParams.WRAP_CONTENT,
                         Gravity.TOP | Gravity.START);
                 coverBox.addView(badge, blp);
+                coverBox.addView(Ui.doneBadge(ctx), Ui.doneBadgeParams(ctx, Gravity.BOTTOM | Gravity.END, tiles ? 3 : 2));
 
                 LinearLayout col = new LinearLayout(ctx);
                 col.setOrientation(VERTICAL);
@@ -1246,8 +1286,9 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                 mark.setBackground(Ui.outline(ctx, Palette.tint(ctx), Palette.divider(ctx), 5));
                 Ui.bindNewBadge(row.findViewById(R.id.badge_new), null);
                 name.setText(fd.title);
-                sub.setText(fd.files.size() + " 本小说");
-                Ui.bindShelfProgress(row, -1);
+                int doneCount = countFinished(fd.files);
+                sub.setText(folderSubtitle(fd, doneCount));
+                Ui.bindShelfProgress(row, folderPercent(doneCount, fd.files.size()));
                 chev.setVisibility(tiles ? View.GONE : View.VISIBLE);
                 row.setOnClickListener(v -> {
                     if (selecting) toggleFolder(fd);
@@ -1256,7 +1297,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                 row.setOnLongClickListener(v -> { if (!selecting) excludeFolder(fd); return true; });
                 // 1.24.18：整行无障碍描述。瓦片模式（tiles）内容更少，
                 // 但仍然把「书名 + 本数 + 文件夹」念全，不然网格里只剩一个孤零零的 DIR。
-                bindRowA11y(row, fd.title + "，" + fd.files.size() + " 本小说，文件夹",
+                bindRowA11y(row, fd.title + "，" + Util.speakable(sub.getText()) + "，文件夹",
                         mark, name, sub, chev, row.findViewById(R.id.badge_new));
                 return row;
             }

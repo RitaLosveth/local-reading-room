@@ -118,9 +118,43 @@ final class Ui {
 
     static void bindShelfProgress(View row, int percent) {
         PageMotion.Progress bar = row.findViewById(R.id.shelf_progress_bar);
-        if (bar == null) return;
-        bar.setVisibility(percent >= 0 ? View.VISIBLE : View.GONE);
-        bar.setFraction(Math.max(0, percent) / 100f);
+        boolean done = percent >= 100;
+        if (bar != null) {
+            bar.setVisibility(percent >= 0 ? View.VISIBLE : View.GONE);
+            bar.setFillColorOverride(done ? Palette.done(bar.getContext()) : 0);
+            bar.setFraction(Math.max(0, percent) / 100f);
+        }
+        View doneBadge = row.findViewById(R.id.badge_done);
+        if (doneBadge != null) doneBadge.setVisibility(done ? View.VISIBLE : View.GONE);
+    }
+
+    /** 已读完 / 已看完极简完成标记，叠在封面右下角（默认 GONE，由 bindShelfProgress 自动联动）。 */
+    static TextView doneBadge(Context c) {
+        TextView b = new TextView(c);
+        b.setId(R.id.badge_done);
+        b.setText("✓");
+        b.setTextSize(9.5f);
+        b.setTextColor(Color.WHITE);
+        b.setTypeface(Typeface.create("sans-serif-medium", Typeface.BOLD));
+        b.setGravity(Gravity.CENTER);
+        b.setIncludeFontPadding(false);
+        b.setBackground(rect(Palette.done(c), dp(c, 8)));
+        b.setMinWidth(dp(c, 16));
+        b.setMinHeight(dp(c, 16));
+        b.setPadding(dp(c, 3), 0, dp(c, 3), 0);
+        b.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        b.setVisibility(View.GONE);
+        return b;
+    }
+
+    static android.widget.FrameLayout.LayoutParams doneBadgeParams(Context c, int gravity, int marginDp) {
+        android.widget.FrameLayout.LayoutParams lp = new android.widget.FrameLayout.LayoutParams(
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                android.view.ViewGroup.LayoutParams.WRAP_CONTENT,
+                gravity);
+        int m = dp(c, marginDp);
+        lp.setMargins(m, m, m, m);
+        return lp;
     }
 
     static ImageView icon(Context c, int drawable, int color, int size, int box) {

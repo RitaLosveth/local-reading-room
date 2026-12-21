@@ -175,8 +175,14 @@ final class LibraryToolbar extends LinearLayout {
         if (select != null) actions.addView(select, actionParams(c, select, 12.5f, 5));
     }
 
-    /** 书库阅读状态筛选条：全部 / 未读 / 在读 / 已读。 */
+    /** 书库状态筛选条：默认 全部 / 未读 / 在读 / 已读，也支持自定义文案（如视频四态）。 */
+    static final String[] VIDEO_STATUS_LABELS = {"全部", "未看", "在看", "已看完"};
+
     void addStatusFilter(IntSupplier current, IntConsumer changed) {
+        addStatusFilter(STATUS_LABELS, current, changed);
+    }
+
+    void addStatusFilter(String[] labels, IntSupplier current, IntConsumer changed) {
         Context c = getContext();
         statusChanged = changed;
         LinearLayout bar = new LinearLayout(c);
@@ -186,11 +192,11 @@ final class LibraryToolbar extends LinearLayout {
                 : Ui.rect(Palette.surface(c), Ui.dp(c, 10)));
         int pad = Ui.dp(c, 3);
         bar.setPadding(pad, pad, pad, pad);
-        statusChips = new TextView[STATUS_LABELS.length];
+        statusChips = new TextView[labels.length];
         int active = current.getAsInt();
-        for (int i = 0; i < STATUS_LABELS.length; i++) {
+        for (int i = 0; i < labels.length; i++) {
             final int status = i;
-            TextView chip = Ui.text(c, STATUS_LABELS[i], 12f, Palette.textSub(c));
+            TextView chip = Ui.text(c, labels[i], 12f, Palette.textSub(c));
             chip.setFocusable(true);
             chip.setSingleLine(true);
             chip.setMinimumHeight(Ui.dp(c, 32));
@@ -239,6 +245,15 @@ final class LibraryToolbar extends LinearLayout {
         if (status == STATUS_UNREAD) return p == null;
         if (status == STATUS_READING) return p != null && !p.finished;
         return p != null && p.finished;
+    }
+
+    static boolean matchesVideo(VideoHistory.Entry seen, int status) {
+        if (status == STATUS_ALL) return true;
+        boolean finished = seen != null && seen.finished;
+        boolean watching = seen != null && !finished && seen.position > 0;
+        if (status == STATUS_UNREAD) return !finished && !watching;
+        if (status == STATUS_READING) return watching;
+        return finished;
     }
 
     private static LayoutParams actionParams(Context c, TextView v, float sp, int pad) {

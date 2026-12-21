@@ -23,6 +23,9 @@ final class VideoHistory {
     private static final String KEY = "recent";
     private static final String FAVORITES = "favorites";
     private static final String TREE = "library_tree";
+    private static final String LIB_COUNT = "library_count";
+    private static final String LIB_SCOPE = "library_scope";
+    private static final String LIB_COUNT_TIME = "library_count_time";
     private static final String OPENED_PREFIX = "opened_";
     private static final String PROGRESS_PREFIX = "progress_";
     private static final int LIMIT = 30;
@@ -276,17 +279,50 @@ final class VideoHistory {
 
     Uri tree() { return Uri.parse(prefs.getString(TREE, "")); }
 
+    String libraryScope(java.util.Map<String, String> blocked) {
+        StringBuilder sb = new StringBuilder();
+        sb.append(prefs.getString(TREE, ""));
+        if (blocked != null && !blocked.isEmpty()) {
+            List<String> keys = new ArrayList<>(blocked.keySet());
+            java.util.Collections.sort(keys);
+            for (String key : keys) sb.append('\n').append(key);
+        }
+        return Prefs.keyOf(sb.toString());
+    }
+
+    int libraryCount(String scope) {
+        if (scope == null || !scope.equals(prefs.getString(LIB_SCOPE, ""))) return -1;
+        return prefs.getInt(LIB_COUNT, -1);
+    }
+
+    boolean libraryCountFresh(String scope) {
+        if (libraryCount(scope) < 0) return false;
+        long savedAt = prefs.getLong(LIB_COUNT_TIME, 0L);
+        return savedAt > 0L && Math.abs(System.currentTimeMillis() - savedAt) < ScanCache.FRESH_MS;
+    }
+
+    void saveLibraryCount(String scope, int count) {
+        if (scope == null || count < 0) return;
+        prefs.edit()
+                .putString(LIB_SCOPE, scope)
+                .putInt(LIB_COUNT, count)
+                .putLong(LIB_COUNT_TIME, System.currentTimeMillis())
+                .apply();
+    }
+
     boolean setTree(Uri tree) {
         if (!isDocument(tree) || !DocumentsContract.isTreeUri(tree) || !retain(tree)) return false;
         Uri old = tree();
-        prefs.edit().putString(TREE, tree.toString()).apply();
+        prefs.edit().putString(TREE, tree.toString())
+                .remove(LIB_COUNT).remove(LIB_SCOPE).remove(LIB_COUNT_TIME).apply();
         releaseUnused(old);
         return true;
     }
 
     void clearTree() {
         Uri old = tree();
-        prefs.edit().remove(TREE).apply();
+        prefs.edit().remove(TREE)
+                .remove(LIB_COUNT).remove(LIB_SCOPE).remove(LIB_COUNT_TIME).apply();
         releaseUnused(old);
     }
 
@@ -353,6 +389,80 @@ final class VideoHistory {
             changed = true;
         }
         if (changed) editor.putString(KEY, encode(recent)).putString(FAVORITES, encode(saved)).apply();
+        return changed;
+    }
+
+    /** 手动将单集视频标为已看完，同步更新已有记录与持久进度，不挤占最近观看排序。 */
+    void markFinished(Uri uri, String title, Uri parent) {
+        if (uri == null) return;
+        Entry old = progressOf(uri);
+        int duration = old == null ? 0 : old.duration;
+        String resolvedTitle = title != null && !title.isEmpty() ? title : (old == null ? "视频" : old.title);
+        Uri resolvedParent = parent != null ? parent : (old == null ? null : old.parent);
+        Entry done = new Entry(uri, resolvedTitle, 0, duration, true, resolvedParent);
+        List<Entry> recent = entries(), saved = favorites();
+        SharedPreferences.Editor editor = prefs.edit();
+        Entry rec = lookup(recent, uri);
+        if (rec != null) {
+            recent.set(recent.indexOf(rec), new Entry(rec.uri, resolvedTitle, 0, Math.max(duration, rec.duration), true,
+                    resolvedParent != null ? resolvedParent : rec.parent));
+            editor.putString(KEY, encode(recent));
+        }
+        Entry fav = lookup(saved, uri);
+        if (fav != null) {
+            saved.set(saved.indexOf(fav), new Entry(fav.uri, resolvedTitle, 0, Math.max(duration, fav.duration), true,
+                    resolvedParent != null ? resolvedParent : fav.parent));
+            editor.putString(FAVORITES, encode(saved));
+        }
+        Entry pinned = homePins.findVideo(uri);
+        if (pinned != null) {
+            homePins.updateVideo(editor, pinned.uri, new Entry(pinned.uri, resolvedTitle, 0,
+                    Math.max(duration, pinned.duration), true,
+                    resolvedParent != null ? resolvedParent : pinned.parent));
+        }
+        putProgress(editor, uri, done);
+        editor.putLong(openedKey(uri), System.currentTimeMillis());
+        if (rec != null && !rec.uri.equals(uri)) editor.putLong(openedKey(rec.uri), System.currentTimeMillis());
+        editor.apply();
+    }
+
+    /** 清除单集视频的观看进度与看完标记，回到未看状态（保留收藏与固定项本身）。 */
+    boolean resetProgress(Uri uri) {
+        if (uri == null) return false;
+        List<Entry> recent = entries(), saved = favorites();
+        SharedPreferences.Editor editor = prefs.edit();
+        boolean changed = false;
+        Entry rec = lookup(recent, uri);
+        if (rec != null) {
+            recent.remove(rec);
+            editor.putString(KEY, encode(recent));
+            editor.remove(openedKey(rec.uri));
+            changed = true;
+        }
+        Entry fav = lookup(saved, uri);
+        if (fav != null) {
+            Entry cleared = fav.withoutWatchProgress();
+            if (cleared != fav) {
+                saved.set(saved.indexOf(fav), cleared);
+                editor.putString(FAVORITES, encode(saved));
+                changed = true;
+            }
+        }
+        Entry pinned = homePins.findVideo(uri);
+        if (pinned != null) {
+            Entry cleared = pinned.withoutWatchProgress();
+            if (cleared != pinned) {
+                homePins.updateVideo(editor, pinned.uri, cleared);
+                changed = true;
+            }
+        }
+        if (savedProgress(uri) != null || openedAt(uri) > 0) changed = true;
+        removeProgress(editor, uri);
+        editor.remove(openedKey(uri));
+        if (changed) {
+            editor.apply();
+            if (rec != null) releaseGrantIfUnused(rec.uri);
+        }
         return changed;
     }
 

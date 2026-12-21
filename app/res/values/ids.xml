@@ -11,4 +11,5 @@
     <!-- 在同一个控件上重播微光时，取消上一条动画。 -->
     <item name="page_motion_sweep" type="id" />
     <item name="shelf_progress_bar" type="id" />
+    <item name="badge_done" type="id" />
 </resources>

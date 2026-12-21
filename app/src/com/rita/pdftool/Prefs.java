@@ -599,6 +599,22 @@ public class Prefs {
         return true;
     }
 
+    /** 手动将小说标为已读完，同时清除「新」角标。 */
+    static void markNovelFinished(String path) {
+        if (path == null) return;
+        NovelPosition old = getNovelPosition(path);
+        int chapters = old != null && old.chapters > 0 ? old.chapters : 1;
+        NovelPosition done = new NovelPosition(chapters - 1, chapters, -1, 1f, true);
+        String key = keyOf(path);
+        SharedPreferences.Editor edit = sp.edit()
+                .putInt(K_NOVEL_CH + key, done.chapter)
+                .putString(K_NOVEL_BOOK + key, done.encode())
+                .putBoolean("read_" + key, true);
+        indexProgress(edit, path);
+        edit.apply();
+        progressSeq++;
+    }
+
     public static void setNovelPosition(String path, Progress progress, NovelPosition position) {
         if (path == null || position == null) return;
         // 一个 Editor 同时保存章节、全书状态和章内位置，导出或重启不会读到混搭状态。

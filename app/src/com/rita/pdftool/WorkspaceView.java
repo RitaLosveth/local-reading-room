@@ -56,6 +56,8 @@ final class WorkspaceView extends LinearLayout {
     private boolean loadingRecords, homeReported;
     private long refreshStarted;
     private Thread recordsThread;
+    private Thread videoCountThread;
+    private TextView videoPlateHint;
     private SearchSnapshot lastSearch;
 
     private static final class SearchSnapshot {
@@ -282,6 +284,8 @@ final class WorkspaceView extends LinearLayout {
         if (detached) return;
         final int token = ++generation;
         if (recordsThread != null) recordsThread.interrupt();
+        if (videoCountThread != null) videoCountThread.interrupt();
+        videoPlateHint = null;
         loadingRecords = false;
         nav.setVisibility(VISIBLE);
         ambience.setVisibility((liquid || (!showingLegacy() && "home".equals(destination))) ? VISIBLE : GONE);
@@ -365,6 +369,8 @@ final class WorkspaceView extends LinearLayout {
             List<Item> loadedItems = new ArrayList<>();
             List<Item> loadedResume = Collections.emptyList();
             String[] loadedPlateHints = null;
+            int loadedVideoActive = 0, loadedVideoRecent = 0;
+            boolean needVideoCountRefresh = false;
             SearchSnapshot snapshot = null;
             boolean incomplete = false;
             try {
@@ -381,7 +387,18 @@ final class WorkspaceView extends LinearLayout {
                 }
                 if (Thread.currentThread().isInterrupted()) return;
                 loadedResume = showResume ? chooseResumes(loadedItems, kind) : Collections.emptyList();
-                loadedPlateHints = showResume ? buildPlateHints(loadedItems) : null;
+                if (showResume) {
+                    for (Item item : loadedItems) {
+                        if (item.kind == 3) {
+                            loadedVideoRecent++;
+                            if (item.active) loadedVideoActive++;
+                        }
+                    }
+                    VideoHistory vh = new VideoHistory(host);
+                    String vScope = vh.libraryScope(new VideoFolderBlocks(host).entries());
+                    needVideoCountRefresh = !vh.libraryCountFresh(vScope);
+                    loadedPlateHints = buildPlateHints(loadedItems, vh.libraryCount(vScope));
+                }
             } catch (java.util.concurrent.CancellationException cancelled) {
                 return;
             } catch (Throwable error) {
@@ -394,6 +411,8 @@ final class WorkspaceView extends LinearLayout {
             final List<Item> items = loadedItems;
             final List<Item> resume = loadedResume;
             final String[] plateHints = loadedPlateHints;
+            final int videoActive = loadedVideoActive, videoRecent = loadedVideoRecent;
+            final boolean refreshVideoCount = needVideoCountRefresh;
             host.runOnUiThread(() -> {
                 if (token != generation || detached || host.isFinishing() || host.isDestroyed()) return;
                 loadingRecords = false; stack.removeView(loading);
@@ -411,6 +430,7 @@ final class WorkspaceView extends LinearLayout {
                     }
                     titleRow("四个板块", "", null);
                     categories(true, plateHints);
+                    if (refreshVideoCount) refreshVideoPlateCount(token, videoActive, videoRecent);
                     homeShortcuts();
                 }
                 if (!resume.isEmpty()) items.removeIf(item -> containsResume(resume, item));
@@ -643,7 +663,7 @@ final class WorkspaceView extends LinearLayout {
         }
         add(tabs, 14);
     }
-    private String[] buildPlateHints(List<Item> recentItems) {
+    private String[] buildPlateHints(List<Item> recentItems, int videoIndexed) {
         int[] active = new int[4];
         int[] recentCount = new int[4];
         for (Item item : recentItems) {
@@ -673,10 +693,88 @@ final class WorkspaceView extends LinearLayout {
             else if (recentCount[scope] > 0) hints[scope] = "最近 " + recentCount[scope] + " 本";
             else hints[scope] = "点此浏览书库";
         }
-        if (active[3] > 0) hints[3] = active[3] + " 部在看";
-        else if (recentCount[3] > 0) hints[3] = "最近 " + recentCount[3] + " 部";
-        else hints[3] = "本地视频库";
+        hints[3] = formatVideoPlateHint(videoIndexed, active[3], recentCount[3]);
         return hints;
+    }
+
+    private static String formatVideoPlateHint(int indexed, int activeCount, int recentTotal) {
+        if (indexed > 0 && activeCount > 0) return indexed + " 部 · " + activeCount + " 在看";
+        if (indexed > 0) return indexed + " 部视频";
+        if (activeCount > 0) return activeCount + " 部在看";
+        if (recentTotal > 0) return "最近 " + recentTotal + " 部";
+        return "本地视频库";
+    }
+
+    private void refreshVideoPlateCount(int token, int activeCount, int recentTotal) {
+        if (videoCountThread != null) videoCountThread.interrupt();
+        android.content.Context app = host.getApplicationContext();
+        videoCountThread = new Thread(() -> {
+            try {
+                VideoHistory vh = new VideoHistory(app);
+                java.util.Map<String, String> blocked = new VideoFolderBlocks(app).entries();
+                String scope = vh.libraryScope(blocked);
+                Uri tree = vh.tree();
+                int count = -1;
+                if (VideoHistory.isDocument(tree)) {
+                    java.util.ArrayDeque<Uri> queue = new java.util.ArrayDeque<>();
+                    java.util.Set<String> seen = new java.util.HashSet<>();
+                    Uri rootDoc = VideoDirectory.root(tree);
+                    if (!VideoFolderBlocks.blocks(rootDoc, blocked)) {
+                        queue.add(rootDoc);
+                        int found = 0;
+                        boolean incomplete = false;
+                        while (!queue.isEmpty() && !Thread.currentThread().isInterrupted()) {
+                            if (seen.size() >= Util.SCAN_MAX_COUNT || found >= Util.SCAN_MAX_COUNT) {
+                                incomplete = true;
+                                break;
+                            }
+                            Uri dir = queue.removeFirst();
+                            if (!seen.add(VideoHistory.fastKey(dir))) continue;
+                            try {
+                                for (VideoDirectory.Child child : VideoDirectory.children(app, dir, blocked,
+                                        () -> Thread.currentThread().isInterrupted())) {
+                                    if (Thread.currentThread().isInterrupted()) return;
+                                    if (child.folder) {
+                                        if (queue.size() < Util.SCAN_MAX_COUNT) queue.addLast(child.uri);
+                                        else incomplete = true;
+                                    } else {
+                                        found++;
+                                        if (found >= Util.SCAN_MAX_COUNT) { incomplete = true; break; }
+                                    }
+                                }
+                            } catch (java.io.IOException | RuntimeException ignored) {
+                                incomplete = true;
+                                break;
+                            }
+                        }
+                        if (!incomplete && !Thread.currentThread().isInterrupted()) count = found;
+                    } else {
+                        count = 0;
+                    }
+                } else if (Util.hasAllFiles(app)) {
+                    List<File> files = Util.scanFiles(Util.sharedStorageRoots(app),
+                            name -> VideoFormats.accepts(name, null),
+                            new Util.ScanProgress() {
+                                @Override public void onProgress(int files, int dirs, String dir) { }
+                                @Override public boolean cancelled() { return Thread.currentThread().isInterrupted(); }
+                                @Override public boolean skipDirectory(File folder) {
+                                    return VideoFolderBlocks.blocksPath(folder.getAbsolutePath(), blocked);
+                                }
+                            });
+                    if (!Thread.currentThread().isInterrupted()) count = files.size();
+                }
+                if (count < 0 || Thread.currentThread().isInterrupted()) return;
+                vh.saveLibraryCount(scope, count);
+                final int finalCount = count;
+                host.runOnUiThread(() -> {
+                    if (token != generation || detached || host.isFinishing() || host.isDestroyed()
+                            || videoPlateHint == null) return;
+                    videoPlateHint.setText(formatVideoPlateHint(finalCount, activeCount, recentTotal));
+                });
+            } catch (Throwable ignored) { }
+        }, "workspace-video-count");
+        videoCountThread.setPriority(Thread.MIN_PRIORITY);
+        videoCountThread.start();
     }
 
     private void categories(boolean useRecent, String[] liveHints) {
@@ -716,6 +814,7 @@ final class WorkspaceView extends LinearLayout {
                 small.setEllipsize(TextUtils.TruncateAt.END);
                 small.setPadding(0, dp(3), 0, 0);
                 labels.addView(small);
+                if (useRecent && kind == 3) videoPlateHint = small;
                 tile.addView(labels, new LayoutParams(0, -2, 1));
                 LayoutParams lp = new LayoutParams(0, -2, 1);
                 if (col == 0) lp.setMarginEnd(dp(10));
@@ -1278,6 +1377,7 @@ final class WorkspaceView extends LinearLayout {
         lastSearch = null;
         detached = true; generation++;
         if (recordsThread != null) recordsThread.interrupt();
+        if (videoCountThread != null) videoCountThread.interrupt();
         super.onDetachedFromWindow();
     }
 }

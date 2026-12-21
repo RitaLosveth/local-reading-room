@@ -457,15 +457,34 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
     private void showBookActions(File book) {
         String path = book.getAbsolutePath();
         String favorite = Prefs.isFav(Prefs.FAV_SCOPE_COMIC, path) ? "取消收藏" : "加入收藏";
-        String[] items = book.isDirectory()
-                ? new String[]{favorite, "文件信息", "从书架隐藏（不删原图）", "删除原图…"}
-                : new String[]{favorite, "文件信息"};
+        Prefs.Progress cur = Prefs.getProgress(path);
+        boolean done = cur != null && cur.finished();
+        boolean started = cur != null && cur.started();
+        List<String> items = new ArrayList<>();
+        items.add(favorite);
+        if (!done) items.add("标为已读");
+        if (done || started) items.add(done ? "取消已读标记" : "重置为未读");
+        items.add("文件信息");
+        if (book.isDirectory()) {
+            items.add("从书架隐藏（不删原图）");
+            items.add("删除原图…");
+        }
         AppDialogs.builder(ctx).setTitle(book.getName())
-                .setItems(items, (d, w) -> {
-                    if (w == 0) toggleFav(path);
-                    else if (w == 1) ShelfText.fileDetails(ctx, book);
-                    else if (w == 2) doExcludeFolder(asFolderGroup(book));
-                    else confirmDelete(Collections.singletonList(path));
+                .setItems(items.toArray(new String[0]), (d, w) -> {
+                    String chosen = items.get(w);
+                    if (favorite.equals(chosen)) toggleFav(path);
+                    else if ("标为已读".equals(chosen)) {
+                        Prefs.markPdfsFinished(Collections.singletonList(book));
+                        rebuild();
+                        toast("已标为已读");
+                    } else if ("取消已读标记".equals(chosen) || "重置为未读".equals(chosen)) {
+                        Prefs.removeProgress(path);
+                        Prefs.unmarkRead(path);
+                        rebuild();
+                        toast("取消已读标记".equals(chosen) ? "已取消已读标记" : "已重置为未读");
+                    } else if ("文件信息".equals(chosen)) ShelfText.fileDetails(ctx, book);
+                    else if ("从书架隐藏（不删原图）".equals(chosen)) doExcludeFolder(asFolderGroup(book));
+                    else if ("删除原图…".equals(chosen)) confirmDelete(Collections.singletonList(path));
                 }).setNegativeButton("取消", null).show();
     }
 
@@ -1537,6 +1556,26 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
     }
 
 
+    private static int countFinished(List<File> files) {
+        int n = 0;
+        for (File f : files) {
+            Prefs.Progress p = Prefs.getProgress(f.getAbsolutePath());
+            if (p != null && p.finished()) n++;
+        }
+        return n;
+    }
+
+    private static String folderSubtitle(PdfGrouping.Group fd, int done) {
+        String base = fd.files.size() + " 本漫画";
+        if (done <= 0) return base;
+        return base + " · " + (done >= fd.files.size() ? "已读完" : "已读 " + done);
+    }
+
+    private static int folderPercent(int done, int total) {
+        if (!Prefs.isShowProgress() || total <= 0 || done <= 0) return -1;
+        return done >= total ? 100 : Math.min(99, done * 100 / total);
+    }
+
     private final class ComicAdapter extends BaseAdapter {
         @Override public int getCount() { return folders.size() + data.size(); }
         @Override public Object getItem(int i) {
@@ -1599,6 +1638,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 blp.leftMargin = Ui.dp(ctx, 2);
                 blp.topMargin = Ui.dp(ctx, 2);
                 coverBox.addView(badge, blp);
+                coverBox.addView(Ui.doneBadge(ctx), Ui.doneBadgeParams(ctx, Gravity.BOTTOM | Gravity.END, 2));
 
                 LinearLayout col = new LinearLayout(ctx);
                 col.setOrientation(VERTICAL);
@@ -1639,8 +1679,9 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 // 文件夹不是书：角标一律藏掉（复用条目可能残留 VISIBLE）
                 Ui.bindNewBadge(row.findViewById(R.id.badge_new), null);
                 name.setText(fd.title);
-                sub.setText(fd.files.size() + " 本漫画");
-                Ui.bindShelfProgress(row, -1);
+                int doneCount = countFinished(fd.files);
+                sub.setText(folderSubtitle(fd, doneCount));
+                Ui.bindShelfProgress(row, folderPercent(doneCount, fd.files.size()));
                 chev.setVisibility(View.VISIBLE);
                 row.setOnClickListener(v -> enterFolder(fd));
                 // 长按文件夹 = 屏蔽它（1.21.7）。书的长按仍是进多选，见下面那段。
@@ -1648,7 +1689,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                     showFolderMenu(fd);
                     return true;
                 });
-                bindRowA11y(row, fd.title + "，" + fd.files.size() + " 本漫画，文件夹",
+                bindRowA11y(row, fd.title + "，" + Util.speakable(sub.getText()) + "，文件夹",
                         cover, name, sub, chev, row.findViewById(R.id.badge_new));
                 return row;
             }
@@ -1738,6 +1779,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 blp.leftMargin = Ui.dp(ctx, 3);
                 blp.topMargin = Ui.dp(ctx, 3);
                 coverBox.addView(badge, blp);
+                coverBox.addView(Ui.doneBadge(ctx), Ui.doneBadgeParams(ctx, Gravity.BOTTOM | Gravity.END, 3));
 
                 coverBox.setBackground(Ui.rect(Palette.mediaBackground(ctx, Prefs.SCOPE_COMIC), Ui.dp(ctx, 12)));
                 coverBox.setClipToOutline(true);
@@ -1781,9 +1823,10 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 // 文件夹不是书：角标一律藏掉
                 Ui.bindNewBadge(cell.findViewById(R.id.badge_new), null);
                 name.setText(fd.title);
-                sub.setText(fd.files.size() + " 本漫画");
-                prog.setVisibility(View.GONE);   // 文件夹不是一本书，没有进度
-                Ui.bindShelfProgress(cell, -1);
+                int doneCount = countFinished(fd.files);
+                sub.setText(folderSubtitle(fd, doneCount));
+                prog.setVisibility(View.GONE);
+                Ui.bindShelfProgress(cell, folderPercent(doneCount, fd.files.size()));
                 cell.setOnClickListener(v -> enterFolder(fd));
                 // 长按文件夹 = 屏蔽它（1.21.7）
                 cell.setOnLongClickListener(v -> {

@@ -41,6 +41,8 @@ public final class Palette {
     public static int iconPlaceholder(Context c) { return textSub(c); }
     public static int onPrimary(Context c) { return preset(c).onPrimary(dark(c)); }
     public static int badgeBg(Context c) { return 0xFFB03A28; }
+    /** 已读完 / 已看完的完成态配色，与在读主题主色自然区分。 */
+    public static int done(Context c) { return dark(c) ? 0xFF66B88D : 0xFF2E7D5B; }
     public static int radius(Context c) { return isLiquid(c) ? 22 : 18; }
     public static int controlRadius(Context c) { return isLiquid(c) ? 16 : 12; }
 

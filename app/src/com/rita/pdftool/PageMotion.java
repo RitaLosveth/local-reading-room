@@ -216,6 +216,7 @@ final class PageMotion {
         private final RectF fill = new RectF();
         private final Sheen sheen;
         private final int trackColor, fillColor;
+        private int overrideFillColor;
         private final boolean shimmer;
         private float value;
         private long started;
@@ -233,6 +234,12 @@ final class PageMotion {
 
         void setFraction(float fraction) {
             value = Math.max(0f, Math.min(1f, fraction));
+            invalidate();
+        }
+
+        void setFillColorOverride(int color) {
+            if (overrideFillColor == color) return;
+            overrideFillColor = color;
             invalidate();
         }
 
@@ -279,7 +286,7 @@ final class PageMotion {
                 return;
             }
             fill.set(0, 0, width, getHeight());
-            paint.setColor(fillColor);
+            paint.setColor(overrideFillColor != 0 ? overrideFillColor : fillColor);
             canvas.drawRoundRect(fill, radius, radius, paint);
             if (Palette.isLiquid(getContext()) && getHeight() >= 4) {
                 paint.setColor(0x55FFFFFF);

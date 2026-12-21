@@ -313,8 +313,8 @@ class PresetUiContracts(unittest.TestCase):
         pdf_browser = self.read('FolderBrowser')
         self.assertIn('Ui.addShelfProgress(text);', pdf_browser)
         self.assertIn('Ui.addShelfProgress(cell, 4, 5);', pdf_browser)
-        self.assertIn('Ui.bindShelfProgress(row, -1);', pdf_browser)
-        self.assertIn('Ui.bindShelfProgress(cell, -1);', pdf_browser)
+        self.assertIn('Ui.bindShelfProgress(row, folderPercent(', pdf_browser)
+        self.assertIn('Ui.bindShelfProgress(cell, folderPercent(', pdf_browser)
         self.assertIn('ShelfText.pageProgress(filePath)', pdf_browser)
 
         home = self.read('HomeView')
@@ -324,12 +324,13 @@ class PresetUiContracts(unittest.TestCase):
         comic = self.read('ComicView')
         self.assertIn('Ui.addShelfProgress(col);', comic)
         self.assertIn('Ui.addShelfProgress(cell, 4, 5);', comic)
-        self.assertIn('Ui.bindShelfProgress(row, -1);', comic)
-        self.assertIn('Ui.bindShelfProgress(cell, -1);', comic)
+        self.assertIn('Ui.bindShelfProgress(row, folderPercent(', comic)
+        self.assertIn('Ui.bindShelfProgress(cell, folderPercent(', comic)
 
         novel = self.read('NovelView')
         self.assertIn('Ui.addShelfProgress(col, 4, 5);', novel)
         self.assertIn('Ui.addShelfProgress(col);', novel)
+        self.assertIn('Ui.bindShelfProgress(row, folderPercent(', novel)
 
         video = self.read('VideoShelf')
         self.assertIn('progress.setId(R.id.shelf_progress_bar);', video)
@@ -341,5 +342,58 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('PROGRESS_PREFIX', vhistory)
         self.assertIn('savedProgress(Uri uri)', vhistory)
         self.assertIn('progressOf(Uri uri)', vhistory)
+
+    def test_home_video_plate_shows_library_and_active_counts(self):
+        workspace = self.read('WorkspaceView')
+        self.assertIn('formatVideoPlateHint(', workspace)
+        self.assertIn('indexed + " 部 · " + activeCount + " 在看"', workspace)
+        self.assertIn('indexed + " 部视频"', workspace)
+        self.assertIn('refreshVideoPlateCount(', workspace)
+        self.assertIn('if (videoCountThread != null) videoCountThread.interrupt();', workspace)
+
+        vhistory = self.read('VideoHistory')
+        self.assertIn('libraryScope(', vhistory)
+        self.assertIn('libraryCount(', vhistory)
+        self.assertIn('saveLibraryCount(', vhistory)
+
+        vshelf = self.read('VideoShelf')
+        self.assertIn('history.saveLibraryCount(', vshelf)
+
+        inventory = self.read('LibraryInventory')
+        self.assertIn('history.saveLibraryCount(', inventory)
+
+    def test_video_filter_folder_summary_manual_status_and_done_visuals(self):
+        toolbar = self.read('LibraryToolbar')
+        self.assertIn('VIDEO_STATUS_LABELS', toolbar)
+        self.assertIn('matchesVideo(', toolbar)
+
+        vshelf = self.read('VideoShelf')
+        self.assertIn('toolbar.addStatusFilter(LibraryToolbar.VIDEO_STATUS_LABELS', vshelf)
+        self.assertIn('recalcFolderWatched()', vshelf)
+        self.assertIn('"标为已看完"', vshelf)
+        self.assertIn('"重置为未看"', vshelf)
+        self.assertIn('Ui.doneBadge(host)', vshelf)
+        self.assertIn('Ui.bindShelfProgress(this, percent)', vshelf)
+
+        vhistory = self.read('VideoHistory')
+        self.assertIn('void markFinished(', vhistory)
+        self.assertIn('boolean resetProgress(', vhistory)
+
+        ui = self.read('Ui')
+        self.assertIn('R.id.badge_done', ui)
+        self.assertIn('Palette.done(', ui)
+        self.assertIn('bar.setFillColorOverride(', ui)
+
+        for cls in ('FolderBrowser', 'HomeView', 'ComicView', 'NovelView'):
+            src = self.read(cls)
+            self.assertIn('Ui.doneBadge(ctx)', src, cls)
+            self.assertIn('"标为已读"', src, cls)
+            self.assertIn('"重置为未读"', src, cls)
+
+        for cls in ('FolderBrowser', 'ComicView', 'NovelView'):
+            src = self.read(cls)
+            self.assertIn('folderPercent(', src, cls)
+
+        self.assertIn('static void markNovelFinished(', self.read('Prefs'))
 
 if __name__ == '__main__': unittest.main(verbosity=2)

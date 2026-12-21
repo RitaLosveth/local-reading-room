@@ -69,6 +69,9 @@ final class LibraryInventory {
             }
         }
         if (videoTree) walkTree();
+        if (!limited && failed == 0 && (videoTree || allFiles)) {
+            history.saveLibraryCount(history.libraryScope(blocked), totals[VIDEO]);
+        }
         if (!videosOnly) annotate();
     }
 

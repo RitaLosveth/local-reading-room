@@ -57,6 +57,8 @@ final class VideoShelf extends LinearLayout {
         Uri parent;
         String directoryLabel;
         int videoCount;
+        int watchedCount;
+        List<Uri> folderVideos;
         Uri coverUri;
         long coverModified;
         long bytes = -1;
@@ -259,6 +261,7 @@ final class VideoShelf extends LinearLayout {
         private final LinearLayout header;
         private final VideoResumeCard resumeCard;
         private String searchQuery = "";
+        private int statusFilter = LibraryToolbar.STATUS_ALL;
         private boolean searchLoading, searchPartial;
         private Uri returnFolder;
         private Map<String, String> excluded = java.util.Collections.emptyMap();
@@ -291,6 +294,10 @@ final class VideoShelf extends LinearLayout {
                 PageMotion.click(choose, v -> host.manageVideoFolder());
                 toolbar = new LibraryToolbar(host, this, count, sort, layout, choose, this::onSearchQuery);
                 toolbar.setSearchHint("搜索视频");
+                toolbar.addStatusFilter(LibraryToolbar.VIDEO_STATUS_LABELS, () -> statusFilter, s -> {
+                    statusFilter = s;
+                    updateSearch();
+                });
                 addView(toolbar, LibraryToolbar.rowParams(host));
                 folderBar = new ShelfFolderBar(host, this::back);
                 addView(folderBar, new LayoutParams(-1, -2));
@@ -417,8 +424,27 @@ final class VideoShelf extends LinearLayout {
         }
 
         void refreshWatchProgress() {
-            listRows.notifyDataSetChanged();
-            gridRows.notifyDataSetChanged();
+            recalcFolderWatched();
+            if (statusFilter != LibraryToolbar.STATUS_ALL) render();
+            else {
+                listRows.notifyDataSetChanged();
+                gridRows.notifyDataSetChanged();
+            }
+        }
+
+        private void recalcFolderWatched() {
+            if (globalFolders == null) return;
+            for (List<Item> items : globalFolders.values()) {
+                for (Item item : items) {
+                    if (!item.directory || item.folderVideos == null) continue;
+                    int done = 0;
+                    for (Uri uri : item.folderVideos) {
+                        VideoHistory.Entry seen = watchedOf(uri);
+                        if (seen != null && seen.finished) done++;
+                    }
+                    item.watchedCount = done;
+                }
+            }
         }
 
         void invalidateLibrary() {
@@ -495,6 +521,11 @@ final class VideoShelf extends LinearLayout {
                     result = readTreeFolder(parent, directory, addedFolder, excluded, token, scan);
                     if (token != request) return;
                     scan.save();
+                    if (folder == null) {
+                        boolean hasSubdir = false;
+                        for (Item entry : result) if (entry.directory) { hasSubdir = true; break; }
+                        if (!hasSubdir) history.saveLibraryCount(history.libraryScope(excluded), result.size());
+                    }
                 } catch (java.io.IOException | RuntimeException e) { failed = true; }
                 final List<Item> loaded = result;
                 final boolean error = failed;
@@ -539,7 +570,7 @@ final class VideoShelf extends LinearLayout {
             return result;
         }
 
-        private boolean fullSearch() { return !searchQuery.isEmpty(); }
+        private boolean fullSearch() { return !searchQuery.isEmpty() || statusFilter != LibraryToolbar.STATUS_ALL; }
 
         private void updateSearch() {
             if (fullSearch() && !loading && !searchLoading && !readError && allVideos == null) {
@@ -596,6 +627,9 @@ final class VideoShelf extends LinearLayout {
             }
             if (token == request) scan.save();
             boolean incomplete = partial || !queue.isEmpty();
+            if (!incomplete && token == request && directory.equals(VideoDirectory.root(history.tree()))) {
+                history.saveLibraryCount(history.libraryScope(excluded), files.size());
+            }
             return new TreeIndex(files, incomplete);
         }
 
@@ -707,6 +741,7 @@ final class VideoShelf extends LinearLayout {
                         }
                     });
                     if (token != request) return;
+                    history.saveLibraryCount(history.libraryScope(excluded), files.size());
                     Map<String, Item> dirItems = new java.util.HashMap<>();
                     java.util.Set<String> volumes = new java.util.HashSet<>();
                     for (File root : roots) volumes.add(root.getAbsolutePath());
@@ -733,6 +768,8 @@ final class VideoShelf extends LinearLayout {
                                 folderItem.coverUri = videoEntry.uri;
                                 folderItem.coverModified = videoEntry.modified;
                             }
+                            if (folderItem.folderVideos == null) folderItem.folderVideos = new ArrayList<>();
+                            folderItem.folderVideos.add(videoEntry.uri);
                             folderItem.videoCount++;
                             if (volume) break;
                         }
@@ -744,7 +781,7 @@ final class VideoShelf extends LinearLayout {
                     loading = false;
                     readError = error;
                     if (error) render();
-                    else { globalFolders = result; showGlobalFolder(); }
+                    else { globalFolders = result; recalcFolderWatched(); showGlobalFolder(); }
                 });
                 if (!error && !saved.isEmpty() && token == request) {
                     Map<String, VideoHistory.Entry> missing = missingVideos(saved, token);
@@ -797,7 +834,13 @@ final class VideoShelf extends LinearLayout {
             String query = index == LIBRARY ? searchQuery.toLowerCase(Locale.ROOT) : "";
             boolean across = index == LIBRARY && fullSearch();
             List<Item> base = across ? (allVideos == null ? java.util.Collections.emptyList() : allVideos) : contents;
-            for (Item item : base) if (item.name.toLowerCase(Locale.ROOT).contains(query)) shown.add(item);
+            for (Item item : base) {
+                if (!item.name.toLowerCase(Locale.ROOT).contains(query)) continue;
+                if (index == LIBRARY && statusFilter != LibraryToolbar.STATUS_ALL) {
+                    if (item.directory || !LibraryToolbar.matchesVideo(watchedOf(item.uri), statusFilter)) continue;
+                }
+                shown.add(item);
+            }
             int sortMode = settings.sort();
             if (index == LIBRARY) shown.sort((a, b) -> {
                 if (a.directory != b.directory) return a.directory ? -1 : 1;
@@ -810,7 +853,8 @@ final class VideoShelf extends LinearLayout {
                 for (Item directory : path) breadcrumb.append(" / ").append(directory.name);
                 folderBar.show(path.isEmpty() ? null : breadcrumb.toString());
                 if (across) {
-                    count.setText((searchPartial ? "部分结果 · " : "找到 ") + shown.size() + " 部");
+                    String prefix = searchPartial ? "部分结果 · " : (query.isEmpty() ? "筛选 " : "找到 ");
+                    count.setText(prefix + shown.size() + " 部");
                 } else if (globalFolders != null) {
                     int videos = 0;
                     for (Item item : shown) videos += item.directory ? item.videoCount : 1;
@@ -830,9 +874,10 @@ final class VideoShelf extends LinearLayout {
                     ? "还没有收藏的视频\n播放时点星标即可收藏" : loading ? "正在读取文件夹…"
                     : readError ? "无法读取目录\n点右上角刷新，或重新选择视频文件夹"
                     : needsGlobalPermission ? "需要存储权限才能扫描本机视频\n也可以点「选目录」只读取一个文件夹"
-                    : across && searchLoading ? "正在搜索视频…"
+                    : across && searchLoading ? (query.isEmpty() ? "正在筛选视频…" : "正在搜索视频…")
                     : across && searchPartial && !query.isEmpty() ? "未找到匹配视频（部分目录未能读取）"
                     : !query.isEmpty() ? "没有匹配的视频"
+                    : across && statusFilter != LibraryToolbar.STATUS_ALL ? "当前筛选下没有视频"
                     : hasBlocks ? "没有可显示的视频\n可在「更多 → 书库与扫描 → 视频屏蔽文件夹」恢复"
                     : path.isEmpty() && !VideoHistory.isDocument(history.tree()) ? "共享存储中没有找到视频"
                     : "此文件夹没有发现视频");
@@ -851,6 +896,10 @@ final class VideoShelf extends LinearLayout {
                 } else if (readError) {
                     emptyAction.setText("选择目录");
                     emptyAction.setOnClickListener(v -> host.manageVideoFolder());
+                    emptyAction.setVisibility(VISIBLE);
+                } else if (across && statusFilter != LibraryToolbar.STATUS_ALL && query.isEmpty() && !searchLoading) {
+                    emptyAction.setText("显示全部");
+                    emptyAction.setOnClickListener(v -> { if (toolbar != null) toolbar.resetStatusFilter(); });
                     emptyAction.setVisibility(VISIBLE);
                 } else {
                     emptyAction.setVisibility(GONE);
@@ -878,9 +927,15 @@ final class VideoShelf extends LinearLayout {
                 loadLibrary();
                 return true;
             }
-            if (toolbar == null || !toolbar.hasInput()) return false;
-            toolbar.clearSearch();
-            return true;
+            if (toolbar != null && toolbar.hasInput()) {
+                toolbar.clearSearch();
+                return true;
+            }
+            if (statusFilter != LibraryToolbar.STATUS_ALL && toolbar != null) {
+                toolbar.resetStatusFilter();
+                return true;
+            }
+            return false;
         }
 
         private void open(Item item) {
@@ -912,24 +967,34 @@ final class VideoShelf extends LinearLayout {
             }
             boolean starred = history.isFavorite(item.uri);
             String favorite = starred ? "取消收藏" : "加入收藏";
+            VideoHistory.Entry watched = history.progressOf(item.uri);
+            boolean finished = watched != null && watched.finished;
+            boolean hasProgress = watched != null && (watched.finished || watched.position > 0);
             List<String> options = new ArrayList<>();
             options.add(favorite);
+            if (!finished) options.add("标为已看完");
+            if (finished) options.add("标为在看");
+            if (hasProgress) options.add("重置为未看");
             options.add("文件信息");
             if (ShelfSwipeOrder.isRecent(index)) options.add("移出最近");
-            VideoHistory.Entry watched = history.progressOf(item.uri);
-            if (watched != null && watched.finished) options.add("标为在看");
-            AppDialogs.builder(host).setTitle(item.name).setItems(options.toArray(new String[0]), (dialog, index) -> {
-                if (index == 1) {
+            AppDialogs.builder(host).setTitle(item.name).setItems(options.toArray(new String[0]), (dialog, which) -> {
+                String selected = options.get(which);
+                if ("文件信息".equals(selected)) {
                     int duration = item.watched != null && item.watched.duration > 0 ? item.watched.duration
                             : (watched == null ? 0 : watched.duration);
                     VideoFileInfo.show(host, item.uri, item.name, duration > 0 ? "时长：" + VideoHistory.time(duration) : "", d -> { });
                     return;
                 }
-                String selected = options.get(index);
-                if ("标为在看".equals(selected)) {
+                if ("标为已看完".equals(selected)) {
+                    history.markFinished(item.uri, item.name, item.parent);
+                    host.toast("已标为已看完");
+                } else if ("标为在看".equals(selected)) {
                     if (history.clearCompletion(item.uri)) host.toast("已标为在看");
-                } else if ("移出最近".equals(selected)) history.remove(item.uri);
-                else {
+                } else if ("重置为未看".equals(selected)) {
+                    if (history.resetProgress(item.uri)) host.toast("已重置为未看");
+                } else if ("移出最近".equals(selected)) {
+                    history.remove(item.uri);
+                } else {
                     VideoHistory.Entry entry = history.find(item.uri);
                     if (entry == null || !entry.uri.equals(item.uri)) entry = new VideoHistory.Entry(item.uri, item.name,
                             entry == null ? 0 : entry.position, entry == null ? 0 : entry.duration,
@@ -1030,8 +1095,12 @@ final class VideoShelf extends LinearLayout {
                 preview.addView(play, new FrameLayout.LayoutParams(dp(42), dp(42), Gravity.CENTER));
                 format = previewBadge(preview, Gravity.TOP | Gravity.START);
                 duration = previewBadge(preview, Gravity.BOTTOM | Gravity.END);
+                preview.addView(Ui.doneBadge(host), Ui.doneBadgeParams(host, Gravity.TOP | Gravity.END, 9));
                 PageMotion.coverHover(preview, 7f);
-            } else { duration = null; format = null; }
+            } else {
+                duration = null; format = null;
+                preview.addView(Ui.doneBadge(host), Ui.doneBadgeParams(host, Gravity.BOTTOM | Gravity.END, libraryRow ? 2 : 3));
+            }
             LayoutParams previewLp = new LayoutParams(
                     portrait ? -1 : dp(libraryRow ? 56 : 78),
                     wide ? -2 : tile ? dp(libraryPage ? 92 : 66) : dp(libraryRow ? 44 : 46));
@@ -1130,7 +1199,14 @@ final class VideoShelf extends LinearLayout {
                     : (item.watched != null ? item.watched : watchedOf(item.uri));
             String info;
             if (item.directory) {
-                info = item.videoCount > 0 ? item.videoCount + " 个视频" : "文件夹";
+                if (item.videoCount > 0) {
+                    info = item.videoCount + " 个视频";
+                    if (item.watchedCount > 0) {
+                        info += " · " + (item.watchedCount >= item.videoCount ? "已看完" : "已看完 " + item.watchedCount);
+                    }
+                } else {
+                    info = "文件夹";
+                }
             } else {
                 info = item.bytes < 0 ? type : Util.size(item.bytes) + " · " + type;
                 if (seen == null && libraryPage && !searching && item.directoryLabel != null && !item.directoryLabel.isEmpty()) {
@@ -1149,9 +1225,12 @@ final class VideoShelf extends LinearLayout {
                 duration.setVisibility(knownDuration ? VISIBLE : GONE);
                 if (knownDuration) duration.setText(VideoHistory.time(seen.duration));
             }
-            int percent = seen == null ? -1 : VideoCompletion.percent(seen.position, seen.duration, seen.finished);
-            progress.setVisibility(percent >= 0 ? VISIBLE : GONE);
-            progress.setFraction(Math.max(0, percent) / 100f);
+            int percent = item.directory
+                    ? (item.videoCount > 0 && item.watchedCount > 0
+                            ? (item.watchedCount >= item.videoCount ? 100 : Math.min(99, item.watchedCount * 100 / item.videoCount))
+                            : -1)
+                    : (seen == null ? -1 : VideoCompletion.percent(seen.position, seen.duration, seen.finished));
+            Ui.bindShelfProgress(this, percent);
             String folder = item.directoryLabel == null ? "" : VideoDirectory.pathLabel(item.directoryLabel);
             boolean showPath = searching && !folder.isEmpty();
             location.setVisibility(showPath ? VISIBLE : GONE);

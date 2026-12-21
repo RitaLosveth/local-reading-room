@@ -751,45 +751,40 @@ public class FolderBrowser extends FrameLayout {
         // 单本既不能补标记、也不能撤销，进度写坏时完全没救。
         final Prefs.Progress cur = Prefs.getProgress(filePath);
         final boolean done = cur != null && cur.finished();
+        final boolean started = cur != null && cur.started();
         // 1.24.19：「加入/取消收藏」放在最前 —— 收藏是高频操作，
         // 而「标为已读」是纠错用的低频操作，不该占第一位。
         final boolean fav = Prefs.isFav(Prefs.FAV_SCOPE_PDF, filePath);
-        String[] items = {
-                fav ? "取消收藏" : "加入收藏",
-                done ? "取消已读标记" : "标为已读",
-                "只显示所在文件夹",
-                "文件信息",
-        };
+        List<String> items = new ArrayList<>();
+        items.add(fav ? "取消收藏" : "加入收藏");
+        if (!done) items.add("标为已读");
+        if (done || started) items.add(done ? "取消已读标记" : "重置为未读");
+        items.add("只显示所在文件夹");
+        items.add("文件信息");
         AppDialogs.builder(ctx)
                 .setTitle(Util.displayName(filePath))
-                .setItems(items, (d, w) -> {
-                    switch (w) {
-                        case 0:
-                            Prefs.toggleFav(Prefs.FAV_SCOPE_PDF, filePath);
-                            toast(fav ? "已取消收藏" : "已加入收藏");
-                            break;
-                        case 1:
-                            if (done) {
-                                // 只删进度键，保留阅读时长/打开时间（见 Prefs.removeProgress）
-                                Prefs.removeProgress(filePath);
-                                // 1.22.0：同步撤掉「已读」标记（文件够新时「新」角标会回来）
-                                Prefs.unmarkRead(filePath);
-                                toast("已取消已读标记");
-                            } else {
-                                Prefs.markPdfsFinished(java.util.Collections.singletonList(f));
-                                toast("已标为已读");
-                            }
-                            // 筛选态下这个条目可能要从列表里消失；
-                            // 系列展开态则原地重建，别把用户弹回上级
-                            if (expandedSeries != null) showSeriesFiles(expandedSeries);
-                            else render();
-                            break;
-                        case 2:
-                            goToFolderOf(f);
-                            break;
-                        case 3:
-                            ShelfText.fileDetails(ctx, f);
-                            break;
+                .setItems(items.toArray(new String[0]), (d, w) -> {
+                    String chosen = items.get(w);
+                    if (chosen.equals(fav ? "取消收藏" : "加入收藏")) {
+                        Prefs.toggleFav(Prefs.FAV_SCOPE_PDF, filePath);
+                        toast(fav ? "已取消收藏" : "已加入收藏");
+                    } else if ("标为已读".equals(chosen)) {
+                        Prefs.markPdfsFinished(java.util.Collections.singletonList(f));
+                        toast("已标为已读");
+                        if (expandedSeries != null) showSeriesFiles(expandedSeries);
+                        else render();
+                    } else if ("取消已读标记".equals(chosen) || "重置为未读".equals(chosen)) {
+                        // 只删进度键，保留阅读时长/打开时间（见 Prefs.removeProgress）
+                        Prefs.removeProgress(filePath);
+                        // 1.22.0：同步撤掉「已读」标记（文件够新时「新」角标会回来）
+                        Prefs.unmarkRead(filePath);
+                        toast("取消已读标记".equals(chosen) ? "已取消已读标记" : "已重置为未读");
+                        if (expandedSeries != null) showSeriesFiles(expandedSeries);
+                        else render();
+                    } else if ("只显示所在文件夹".equals(chosen)) {
+                        goToFolderOf(f);
+                    } else if ("文件信息".equals(chosen)) {
+                        ShelfText.fileDetails(ctx, f);
                     }
                 })
                 .show();
@@ -901,6 +896,7 @@ public class FolderBrowser extends FrameLayout {
                 blp.leftMargin = dp(2);
                 blp.topMargin = dp(2);
                 coverBox.addView(badge, blp);
+                coverBox.addView(Ui.doneBadge(ctx), Ui.doneBadgeParams(ctx, Gravity.BOTTOM | Gravity.END, 2));
 
                 LinearLayout text = new LinearLayout(ctx);
                 text.setOrientation(LinearLayout.VERTICAL);
@@ -946,7 +942,7 @@ public class FolderBrowser extends FrameLayout {
                 Ui.bindNewBadge(badge, null);
                 name.setText(g.title);
                 sub.setText(folderSubtitle(g, done[i]));
-                Ui.bindShelfProgress(row, -1);
+                Ui.bindShelfProgress(row, folderPercent(done[i], g.files.size()));
                 chev.setVisibility(VISIBLE);
                 bindRowA11y(row, g.title + "，" + Util.speakable(sub.getText()) + "，文件夹",
                         cover, name, sub, chev, badge);
@@ -961,7 +957,9 @@ public class FolderBrowser extends FrameLayout {
             sub.setText(series != null ? seriesProgressLine(series)
                     : ShelfText.recent(file, "PDF", ShelfText.pageProgress(filePath)));
             Prefs.Progress reading = series == null && Prefs.isShowProgress() ? Prefs.getProgress(filePath) : null;
-            Ui.bindShelfProgress(row, reading == null || !reading.started() ? -1 : reading.percent());
+            int barPercent = series != null ? seriesPercent(series)
+                    : (reading == null || !reading.started() ? -1 : reading.percent());
+            Ui.bindShelfProgress(row, barPercent);
             chev.setVisibility(series != null ? VISIBLE : GONE);
             Ui.bindNewBadge(badge, series == null ? file : null);
             bindThumb(cover, filePath, dp(125));
@@ -1029,6 +1027,7 @@ public class FolderBrowser extends FrameLayout {
                 blp.leftMargin = dp(3);
                 blp.topMargin = dp(3);
                 coverBox.addView(badge, blp);
+                coverBox.addView(Ui.doneBadge(ctx), Ui.doneBadgeParams(ctx, Gravity.BOTTOM | Gravity.END, 3));
 
                 cell.addView(coverBox, new LinearLayout.LayoutParams(
                         LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
@@ -1074,7 +1073,7 @@ public class FolderBrowser extends FrameLayout {
                 prog.setText(folderSubtitle(g, done[i]));
                 prog.setTextColor(Palette.textSub(ctx));
                 prog.setVisibility(VISIBLE);
-                Ui.bindShelfProgress(cell, -1);
+                Ui.bindShelfProgress(cell, folderPercent(done[i], g.files.size()));
                 return cell;
             }
 
@@ -1088,7 +1087,7 @@ public class FolderBrowser extends FrameLayout {
                 prog.setText(seriesProgressLine(s));
                 prog.setTextColor(Palette.textSub(ctx));
                 prog.setVisibility(VISIBLE);
-                Ui.bindShelfProgress(cell, -1);
+                Ui.bindShelfProgress(cell, seriesPercent(s));
                 bindThumb(iv, s.files.get(0).getAbsolutePath(), dp(360));
                 iv.setBackground(Ui.rect(Palette.thumbBg(ctx), dp(8)));
                 return cell;
@@ -1107,6 +1106,17 @@ public class FolderBrowser extends FrameLayout {
             bindSelection(cell, f, 12);
             return cell;
         }
+    }
+
+    /** 文件夹/系列汇总进度百分比（未读完任何一本返回 -1 隐藏横条）。 */
+    private static int folderPercent(int done, int total) {
+        if (!Prefs.isShowProgress() || total <= 0 || done <= 0) return -1;
+        return done >= total ? 100 : Math.min(99, done * 100 / total);
+    }
+
+    private static int seriesPercent(PdfGrouping.Series s) {
+        if (!Prefs.isShowProgress() || s == null || s.files.isEmpty()) return -1;
+        return folderPercent(countFinished(s.files), s.files.size());
     }
 
     /** 系列进度：「已读 5/21 本」 */

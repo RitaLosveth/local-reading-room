@@ -1228,8 +1228,13 @@ public class HomeView extends LinearLayout {
 
         private void showMenu(String path) {
             boolean fav = Prefs.isFav(Prefs.FAV_SCOPE_PDF, path);
+            Prefs.Progress cur = Prefs.getProgress(path);
+            boolean done = cur != null && cur.finished();
+            boolean started = cur != null && cur.started();
             java.util.List<String> items = new java.util.ArrayList<>();
             items.add(fav ? "取消收藏" : "加入收藏");
+            if (!done) items.add("标为已读");
+            if (done || started) items.add(done ? "取消已读标记" : "重置为未读");
             items.add("文件信息");
             if (mode == MODE_RECENT) {
                 // 「删除」二字容易被理解成删文件；这里只动最近记录（1.20.0）
@@ -1238,15 +1243,25 @@ public class HomeView extends LinearLayout {
             AppDialogs.builder(ctx)
                     .setTitle(Util.displayName(path))
                     .setItems(items.toArray(new String[0]), (d, w) -> {
-                        if (w == 0) {
+                        String chosen = items.get(w);
+                        if (chosen.equals(fav ? "取消收藏" : "加入收藏")) {
                             boolean now = Prefs.toggleFav(Prefs.FAV_SCOPE_PDF, path);
                             android.widget.Toast.makeText(ctx, now ? "已加入收藏" : "已取消收藏",
                                     android.widget.Toast.LENGTH_SHORT).show();
-                            // 收藏页可能在别处挂着，通知它重画；
-                            // 本页若本身就是收藏页，取消收藏要让这一行消失
                             notifyFavChanged();
                             if (mode == MODE_FAV) load();
-                        } else if (w == 1) {
+                        } else if ("标为已读".equals(chosen)) {
+                            Prefs.markPdfsFinished(java.util.Collections.singletonList(new File(path)));
+                            android.widget.Toast.makeText(ctx, "已标为已读", android.widget.Toast.LENGTH_SHORT).show();
+                            refresh();
+                        } else if ("取消已读标记".equals(chosen) || "重置为未读".equals(chosen)) {
+                            Prefs.removeProgress(path);
+                            Prefs.unmarkRead(path);
+                            android.widget.Toast.makeText(ctx,
+                                    "取消已读标记".equals(chosen) ? "已取消已读标记" : "已重置为未读",
+                                    android.widget.Toast.LENGTH_SHORT).show();
+                            refresh();
+                        } else if ("文件信息".equals(chosen)) {
                             ShelfText.fileDetails(ctx, new File(path));
                         } else {
                             removeRecord(path);
@@ -1550,6 +1565,7 @@ public class HomeView extends LinearLayout {
                     blp.leftMargin = dp(2);
                     blp.topMargin = dp(2);
                     coverBox.addView(badge, blp);
+                    coverBox.addView(Ui.doneBadge(ctx), Ui.doneBadgeParams(ctx, Gravity.BOTTOM | Gravity.END, 2));
 
                     LinearLayout col = new LinearLayout(ctx);
                     col.setOrientation(VERTICAL);
@@ -1719,6 +1735,7 @@ public class HomeView extends LinearLayout {
                     blp.leftMargin = dp(3);
                     blp.topMargin = dp(3);
                     coverBox.addView(badge, blp);
+                    coverBox.addView(Ui.doneBadge(ctx), Ui.doneBadgeParams(ctx, Gravity.BOTTOM | Gravity.END, 3));
 
                     TextView name = new TextView(ctx);
                     name.setId(android.R.id.text1);

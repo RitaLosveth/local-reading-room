@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.26.1（192）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
+> 本文以 v1.26.2（193）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
 
 ---
 
@@ -27,6 +27,12 @@ app/src/com/rita/pdftool/          Java 扁平包
 两条路并存不是冗余，而是「自研内核还不支持全部畸形 PDF」的现实兜底。
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
+
+### v1.26.2 · 首页视频统计、视频库四态筛选、文件夹进度汇总、手动标态与完成视觉强化
+
+- **首页视频统计与作用域隔离缓存**：`VideoHistory` 新增 `libraryScope / libraryCount / libraryCountFresh / saveLibraryCount`（以目录 URI 与屏蔽列表签名做作用域隔离，切换目录或增删屏蔽自动失效）；`VideoShelf` 与 `LibraryInventory` 扫描完成时落盘总部数，`WorkspaceView` 在首页四板块视频卡展示 `X 部 · Y 在看` / `X 部视频`，缓存缺失或超过 `ScanCache.FRESH_MS` 时在低优先级守护线程静默统计并原地更新。
+- **视频库四态筛选与四书库文件夹进度汇总**：`LibraryToolbar` 扩展支持 `VIDEO_STATUS_LABELS` 与 `matchesVideo`，`VideoShelf` 接入 `全部 / 未看 / 在看 / 已看完` 四态筛选与返回逐级复位；`FolderBrowser`、`ComicView`、`NovelView` 与 `VideoShelf` 的文件夹条目统一汇总展示已读/已看完数，并绑定文件夹汇总进度横条。
+- **长按手动状态管理与完成态视觉区分**：`Prefs.markNovelFinished`、`VideoHistory.markFinished / resetProgress` 与现有 `Prefs.markPdfsFinished / removeProgress` 协同，四类书架长按单文件均支持一键标为已读/已看完、标为在读/在看及重置为未读/未看；`Palette.done` 与 `PageMotion.Progress.setFillColorOverride` 为 100% 完成横条启用完成态绿色，`Ui.doneBadge`（`R.id.badge_done`）随 `Ui.bindShelfProgress` 在封面角落自动显隐极简 `✓` 徽章。
 
 ### v1.26.1 · 全书架统一阅读与观看进度横条
 
