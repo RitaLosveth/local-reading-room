@@ -1446,11 +1446,11 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         return count == null ? "图片漫画" : "图片漫画 · " + count + " 张";
     }
 
-    private String bookSubtitle(File f, boolean showRecentProgress) {
+    private String bookSubtitle(File f, boolean showProgress) {
         FileStatCache.Stat s = FileStatCache.of(f);
         if (!s.exists) return ShelfText.MISSING;
         String format = s.isDirectory ? imageSummary(f.getAbsolutePath()) : extOf(f);
-        String progress = showRecentProgress && mode != MODE_ALL ? ShelfText.pageProgress(f.getAbsolutePath()) : null;
+        String progress = showProgress ? ShelfText.pageProgress(f.getAbsolutePath()) : null;
         return ShelfText.recent(f, format, progress);
     }
 
@@ -1616,6 +1616,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 col.addView(name);
                 col.addView(sub);
+                Ui.addShelfProgress(col);
 
                 chev = Ui.text(ctx, "›", 20, Palette.textSub(ctx));
                 chev.setId(R.id.chevron);
@@ -1639,6 +1640,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 Ui.bindNewBadge(row.findViewById(R.id.badge_new), null);
                 name.setText(fd.title);
                 sub.setText(fd.files.size() + " 本漫画");
+                Ui.bindShelfProgress(row, -1);
                 chev.setVisibility(View.VISIBLE);
                 row.setOnClickListener(v -> enterFolder(fd));
                 // 长按文件夹 = 屏蔽它（1.21.7）。书的长按仍是进多选，见下面那段。
@@ -1659,6 +1661,8 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
 
             name.setText(Util.displayName(path));
             sub.setText(bookSubtitle(f, true));
+            Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(path) : null;
+            Ui.bindShelfProgress(row, reading == null || !reading.started() ? -1 : reading.percent());
 
             bindCover(cover, path, Ui.dp(ctx, 120));
             // 复用条目可能刚当过文件夹格：把图标块的底色还原成透明（1.22.0）
@@ -1759,6 +1763,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 prog.setGravity(Gravity.CENTER);
                 prog.setPadding(Ui.dp(ctx, 2), Ui.dp(ctx, 2), Ui.dp(ctx, 2), 0);
                 cell.addView(prog);
+                Ui.addShelfProgress(cell, 4, 5);
             }
 
             if (position < folders.size()) {
@@ -1778,6 +1783,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 name.setText(fd.title);
                 sub.setText(fd.files.size() + " 本漫画");
                 prog.setVisibility(View.GONE);   // 文件夹不是一本书，没有进度
+                Ui.bindShelfProgress(cell, -1);
                 cell.setOnClickListener(v -> enterFolder(fd));
                 // 长按文件夹 = 屏蔽它（1.21.7）
                 cell.setOnLongClickListener(v -> {
@@ -1796,6 +1802,8 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             name.setText(Util.displayName(path));
             sub.setText(bookSubtitle(f, false));
             bindProgress(prog, path);
+            Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(path) : null;
+            Ui.bindShelfProgress(cell, reading == null || !reading.started() ? -1 : reading.percent());
             // 「新」角标（1.22.0）：目录型书用目录 mtime 判定，压缩包用文件 mtime
             Ui.bindNewBadge(cell.findViewById(R.id.badge_new), f);
 

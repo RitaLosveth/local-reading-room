@@ -1218,7 +1218,8 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 col.addView(name);
                 col.addView(sub);
-                if (!tiles) Ui.addShelfProgress(col);
+                if (tiles) Ui.addShelfProgress(col, 4, 5);
+                else Ui.addShelfProgress(col);
 
                 chev = Ui.text(ctx, "›", 20, Palette.textSub(ctx));
                 chev.setId(R.id.chevron);
@@ -1275,10 +1276,8 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
 
             name.setText(stripExtName(f.getName()));
             sub.setText(ShelfText.recent(f, extOf(f), mode == MODE_ALL ? null : ShelfText.novelProgress(path)));
-            if (!tiles) {
-                Prefs.NovelPosition reading = Prefs.isShowProgress() ? Prefs.getNovelPosition(path) : null;
-                Ui.bindShelfProgress(row, reading == null ? -1 : reading.percent());
-            }
+            Prefs.NovelPosition reading = Prefs.isShowProgress() ? Prefs.getNovelPosition(path) : null;
+            Ui.bindShelfProgress(row, reading == null ? -1 : reading.percent());
             chev.setVisibility(View.GONE);
             row.setOnClickListener(v -> {
                 if (selecting) toggle(path);

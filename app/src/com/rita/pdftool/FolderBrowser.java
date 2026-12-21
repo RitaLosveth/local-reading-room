@@ -918,6 +918,7 @@ public class FolderBrowser extends FrameLayout {
                 sub.setSingleLine(true);
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 text.addView(sub);
+                Ui.addShelfProgress(text);
 
                 TextView chev = Ui.text(ctx, "›", 20, Palette.textSub(ctx));
                 chev.setId(R.id.chevron);
@@ -945,6 +946,7 @@ public class FolderBrowser extends FrameLayout {
                 Ui.bindNewBadge(badge, null);
                 name.setText(g.title);
                 sub.setText(folderSubtitle(g, done[i]));
+                Ui.bindShelfProgress(row, -1);
                 chev.setVisibility(VISIBLE);
                 bindRowA11y(row, g.title + "，" + Util.speakable(sub.getText()) + "，文件夹",
                         cover, name, sub, chev, badge);
@@ -956,7 +958,10 @@ public class FolderBrowser extends FrameLayout {
             String filePath = file.getAbsolutePath();
             bindSelection(row, series == null ? file : null, 16);
             name.setText(series == null ? Util.displayName(filePath) : series.title());
-            sub.setText(series != null ? seriesProgressLine(series) : ShelfText.recent(file, "PDF", null));
+            sub.setText(series != null ? seriesProgressLine(series)
+                    : ShelfText.recent(file, "PDF", ShelfText.pageProgress(filePath)));
+            Prefs.Progress reading = series == null && Prefs.isShowProgress() ? Prefs.getProgress(filePath) : null;
+            Ui.bindShelfProgress(row, reading == null || !reading.started() ? -1 : reading.percent());
             chev.setVisibility(series != null ? VISIBLE : GONE);
             Ui.bindNewBadge(badge, series == null ? file : null);
             bindThumb(cover, filePath, dp(125));
@@ -1046,6 +1051,7 @@ public class FolderBrowser extends FrameLayout {
                 prog.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 prog.setPadding(dp(2), dp(2), dp(2), 0);
                 cell.addView(prog);
+                Ui.addShelfProgress(cell, 4, 5);
             }
 
             FolderThumb iv = cell.findViewById(android.R.id.icon);
@@ -1068,6 +1074,7 @@ public class FolderBrowser extends FrameLayout {
                 prog.setText(folderSubtitle(g, done[i]));
                 prog.setTextColor(Palette.textSub(ctx));
                 prog.setVisibility(VISIBLE);
+                Ui.bindShelfProgress(cell, -1);
                 return cell;
             }
 
@@ -1081,6 +1088,7 @@ public class FolderBrowser extends FrameLayout {
                 prog.setText(seriesProgressLine(s));
                 prog.setTextColor(Palette.textSub(ctx));
                 prog.setVisibility(VISIBLE);
+                Ui.bindShelfProgress(cell, -1);
                 bindThumb(iv, s.files.get(0).getAbsolutePath(), dp(360));
                 iv.setBackground(Ui.rect(Palette.thumbBg(ctx), dp(8)));
                 return cell;
@@ -1091,6 +1099,8 @@ public class FolderBrowser extends FrameLayout {
             name.setText(Util.displayName(filePath));
             renderProgress(prog, filePath);
             ShelfText.bindGridSize(prog, f);
+            Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(filePath) : null;
+            Ui.bindShelfProgress(cell, reading == null || !reading.started() ? -1 : reading.percent());
             Ui.bindNewBadge(badge, f);
             bindThumb(iv, filePath, dp(360));
             iv.setBackground(Ui.rect(Palette.thumbBg(ctx), dp(8)));

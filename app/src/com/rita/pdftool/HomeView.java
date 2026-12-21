@@ -1588,7 +1588,7 @@ public class HomeView extends LinearLayout {
                 t1.setText(Util.displayName(it.path));
                 t2.setText(subTitle(it));
                 Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(it.path) : null;
-                Ui.bindShelfProgress(row, reading == null ? -1 : reading.percent());
+                Ui.bindShelfProgress(row, reading == null || !reading.started() ? -1 : reading.percent());
                 // 「新」角标（1.22.0）：复用条目必须每次重绑，见 Ui.bindNewBadge
                 Ui.bindNewBadge(row.findViewById(R.id.badge_new), new File(it.path));
 
@@ -1739,6 +1739,7 @@ public class HomeView extends LinearLayout {
                     prog.setSingleLine(true);
                     prog.setPadding(dp(1), dp(1), dp(1), 0);
                     cell.addView(prog);
+                    Ui.addShelfProgress(cell, 4, 5);
                 }
 
                 Item it = data.get(i);
@@ -1752,6 +1753,8 @@ public class HomeView extends LinearLayout {
                 File file = new File(it.path);
                 if (!FileStatCache.of(file).exists) { prog.setText("待定位"); prog.setVisibility(VISIBLE); }
                 else ShelfText.bindGridSize(prog, file);
+                Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(it.path) : null;
+                Ui.bindShelfProgress(cell, reading == null || !reading.started() ? -1 : reading.percent());
                 // 「新」角标（1.22.0）
                 Ui.bindNewBadge(cell.findViewById(R.id.badge_new), file);
 

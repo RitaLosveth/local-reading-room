@@ -24,6 +24,7 @@ final class VideoHistory {
     private static final String FAVORITES = "favorites";
     private static final String TREE = "library_tree";
     private static final String OPENED_PREFIX = "opened_";
+    private static final String PROGRESS_PREFIX = "progress_";
     private static final int LIMIT = 30;
     private final Context context;
     private final SharedPreferences prefs;
@@ -94,6 +95,67 @@ final class VideoHistory {
     private static boolean isSource(Uri uri) { return isDocument(uri) || isLocalFile(uri); }
 
     private static String openedKey(Uri uri) { return OPENED_PREFIX + Prefs.keyOf(uri.toString()); }
+
+    private static String progressKey(Uri uri) {
+        String key = fastKey(uri);
+        return key.isEmpty() ? null : PROGRESS_PREFIX + Prefs.keyOf(key);
+    }
+
+    private static String localProgressKey(Uri uri) {
+        if (uri == null) return null;
+        String local = isLocalFile(uri) ? Util.canonicalPath(uri.getPath()) : LocalDocuments.path(uri, false);
+        return local == null || local.isEmpty() ? null : PROGRESS_PREFIX + Prefs.keyOf("f:" + local);
+    }
+
+    private static String encodeProgress(Entry entry) {
+        return entry.position + "," + entry.duration + "," + (entry.finished ? 1 : 0);
+    }
+
+    private static Entry decodeProgress(Uri uri, String raw) {
+        if (raw == null || raw.isEmpty()) return null;
+        String[] parts = raw.split(",", -1);
+        if (parts.length != 3) return null;
+        try {
+            int pos = Integer.parseInt(parts[0]);
+            int dur = Integer.parseInt(parts[1]);
+            boolean fin = "1".equals(parts[2]);
+            if (pos <= 0 && dur <= 0 && !fin) return null;
+            return new Entry(uri, "", pos, dur, fin);
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static void putProgress(SharedPreferences.Editor editor, Uri uri, Entry entry) {
+        if (uri == null || entry == null) return;
+        String encoded = encodeProgress(entry);
+        String direct = progressKey(uri);
+        if (direct != null) editor.putString(direct, encoded);
+        String local = localProgressKey(uri);
+        if (local != null && !local.equals(direct)) editor.putString(local, encoded);
+    }
+
+    private static void removeProgress(SharedPreferences.Editor editor, Uri uri) {
+        if (uri == null) return;
+        String direct = progressKey(uri);
+        if (direct != null) editor.remove(direct);
+        String local = localProgressKey(uri);
+        if (local != null && !local.equals(direct)) editor.remove(local);
+    }
+
+    Entry savedProgress(Uri uri) {
+        if (uri == null) return null;
+        String direct = progressKey(uri);
+        Entry found = direct == null ? null : decodeProgress(uri, prefs.getString(direct, null));
+        if (found != null) return found;
+        String local = localProgressKey(uri);
+        return local == null || local.equals(direct) ? null : decodeProgress(uri, prefs.getString(local, null));
+    }
+
+    Entry progressOf(Uri uri) {
+        Entry entry = find(uri);
+        return entry != null ? entry : savedProgress(uri);
+    }
 
     long openedAt(Uri uri) { return prefs.getLong(openedKey(uri), 0); }
     void markOpened(Uri uri) {
@@ -267,6 +329,8 @@ final class VideoHistory {
             editor.putString(FAVORITES, encode(saved));
         }
         if (pinned != null) homePins.updateVideo(editor, pinned.uri, savedEntry);
+        putProgress(editor, entry.uri, savedEntry);
+        if (!location.equals(entry.uri)) putProgress(editor, location, savedEntry);
         editor.apply();
         if (replaced != null) releaseUnused(replaced.uri);
         // Eviction only bounds the Recent list. Keep the opened marker until history is cleared.
@@ -281,6 +345,11 @@ final class VideoHistory {
         SharedPreferences.Editor editor = prefs.edit();
         if (pinned != null && pinned.finished) {
             homePins.updateVideo(editor, uri, new Entry(pinned.uri, pinned.title, pinned.position, pinned.duration, false, pinned.parent));
+            changed = true;
+        }
+        Entry stored = savedProgress(uri);
+        if (stored != null && stored.finished) {
+            putProgress(editor, uri, new Entry(uri, stored.title, stored.position, stored.duration, false));
             changed = true;
         }
         if (changed) editor.putString(KEY, encode(recent)).putString(FAVORITES, encode(saved)).apply();
@@ -300,7 +369,7 @@ final class VideoHistory {
         SharedPreferences.Editor editor = prefs.edit().remove(KEY);
         boolean changed = !recent.isEmpty();
         for (String key : prefs.getAll().keySet()) {
-            if (!key.startsWith(OPENED_PREFIX)) continue;
+            if (!key.startsWith(OPENED_PREFIX) && !key.startsWith(PROGRESS_PREFIX)) continue;
             editor.remove(key);
             changed = true;
         }
@@ -401,19 +470,26 @@ final class VideoHistory {
             if (wasRecent || localRecent != null) putRestored(recent, localRecent, replacement);
             if (wasFavorite || localSaved != null) putRestored(saved, localSaved, replacement);
             if (pinned != null) pins.add(replacement);
+            if (uri != null) progressUpdates.put(uri, replacement);
             return true;
         }
+
+        private final java.util.Map<Uri, Entry> progressUpdates = new java.util.LinkedHashMap<>();
 
         boolean apply() {
             String recentAfter = encode(recent), savedAfter = encode(saved);
             // If playback changed the library during a slow provider query, retry later.
             if (!recentBefore.equals(prefs.getString(KEY, "[]"))
                     || !savedBefore.equals(prefs.getString(FAVORITES, "[]"))) return false;
-            prefs.edit().putString(KEY, recentAfter).putString(FAVORITES, savedAfter).apply();
+            SharedPreferences.Editor editor = prefs.edit().putString(KEY, recentAfter).putString(FAVORITES, savedAfter);
+            for (java.util.Map.Entry<Uri, Entry> item : progressUpdates.entrySet()) {
+                VideoHistory.putProgress(editor, item.getKey(), item.getValue());
+            }
+            editor.apply();
             for (Entry pin : pins) {
-                SharedPreferences.Editor editor = prefs.edit();
-                homePins.updateVideo(editor, pin.uri, pin);
-                editor.apply();
+                SharedPreferences.Editor pinEditor = prefs.edit();
+                homePins.updateVideo(pinEditor, pin.uri, pin);
+                pinEditor.apply();
             }
             return true;
         }
@@ -454,6 +530,8 @@ final class VideoHistory {
         // https://developer.android.com/reference/android/content/SharedPreferences.Editor#apply()
         SharedPreferences.Editor editor = prefs.edit().putString(KEY, encode(recent)).putString(FAVORITES, encode(favorite));
         if (opened > 0) editor.putLong(openedKey(target), opened);
+        if (!old.equals(target)) removeProgress(editor, old);
+        putProgress(editor, target, replacement);
         homePins.updateVideo(editor, old, replacement);
         editor.apply();
         if (!old.equals(target)) releaseUnused(old);

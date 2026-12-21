@@ -44,6 +44,7 @@ final class VideoShelf extends LinearLayout {
     private final VideoPrefs settings;
     private ShelfPage active;
     private VideoHistorySnapshot recent;
+    private Map<String, VideoHistory.Entry> watchedByKey = java.util.Collections.emptyMap();
     private static final String TOP = "";
 
     private static final class Item {
@@ -78,6 +79,7 @@ final class VideoShelf extends LinearLayout {
         folderAdditions = new VideoFolderAdditions(host);
         settings = new VideoPrefs(host);
         recent = new VideoHistorySnapshot(history.entries());
+        rebuildWatchedIndex();
         setOrientation(VERTICAL);
         setBackgroundColor(Palette.canvasBg(host));
         setFocusableInTouchMode(true);
@@ -202,8 +204,45 @@ final class VideoShelf extends LinearLayout {
 
     private void refreshHistory() {
         recent = new VideoHistorySnapshot(history.entries());
-        for (ShelfPage view : pages) if (view != null && view.index != LIBRARY) view.bindHistory();
+        rebuildWatchedIndex();
+        for (ShelfPage view : pages) {
+            if (view == null) continue;
+            if (view.index != LIBRARY) view.bindHistory();
+            else view.refreshWatchProgress();
+        }
         pager.refreshShelfChrome();
+    }
+
+    private void rebuildWatchedIndex() {
+        Map<String, VideoHistory.Entry> map = new java.util.HashMap<>();
+        for (VideoHistory.Entry entry : history.favorites()) indexWatched(map, entry);
+        for (VideoHistory.Entry entry : recent.entries) indexWatched(map, entry);
+        watchedByKey = map;
+    }
+
+    private static void indexWatched(Map<String, VideoHistory.Entry> map, VideoHistory.Entry entry) {
+        if (entry == null || entry.uri == null) return;
+        String key = VideoHistory.fastKey(entry.uri);
+        if (!key.isEmpty()) map.put(key, entry);
+        String local = VideoHistory.isLocalFile(entry.uri)
+                ? Util.canonicalPath(entry.uri.getPath())
+                : LocalDocuments.path(entry.uri, false);
+        if (local != null && !local.isEmpty()) map.put("f:" + local, entry);
+    }
+
+    private VideoHistory.Entry watchedOf(Uri uri) {
+        if (uri == null) return null;
+        String key = VideoHistory.fastKey(uri);
+        VideoHistory.Entry found = key.isEmpty() ? null : watchedByKey.get(key);
+        if (found != null) return found;
+        String local = VideoHistory.isLocalFile(uri)
+                ? Util.canonicalPath(uri.getPath())
+                : LocalDocuments.path(uri, false);
+        if (local != null && !local.isEmpty()) {
+            found = watchedByKey.get("f:" + local);
+            if (found != null) return found;
+        }
+        return history.savedProgress(uri);
     }
 
     private void toggleLayout() {
@@ -375,6 +414,11 @@ final class VideoShelf extends LinearLayout {
                 headerTitle.setVisibility(hasResume ? GONE : VISIBLE);
             }
             render();
+        }
+
+        void refreshWatchProgress() {
+            listRows.notifyDataSetChanged();
+            gridRows.notifyDataSetChanged();
         }
 
         void invalidateLibrary() {
@@ -872,11 +916,12 @@ final class VideoShelf extends LinearLayout {
             options.add(favorite);
             options.add("文件信息");
             if (ShelfSwipeOrder.isRecent(index)) options.add("移出最近");
-            VideoHistory.Entry watched = history.find(item.uri);
+            VideoHistory.Entry watched = history.progressOf(item.uri);
             if (watched != null && watched.finished) options.add("标为在看");
             AppDialogs.builder(host).setTitle(item.name).setItems(options.toArray(new String[0]), (dialog, index) -> {
                 if (index == 1) {
-                    int duration = item.watched == null ? 0 : item.watched.duration;
+                    int duration = item.watched != null && item.watched.duration > 0 ? item.watched.duration
+                            : (watched == null ? 0 : watched.duration);
                     VideoFileInfo.show(host, item.uri, item.name, duration > 0 ? "时长：" + VideoHistory.time(duration) : "", d -> { });
                     return;
                 }
@@ -942,7 +987,7 @@ final class VideoShelf extends LinearLayout {
             } else {
                 if (!wide) setPadding(dp(10), dp(8), dp(10), dp(8));
                 Ui.shelfCard(this, false, 18);
-                setLayoutParams(new AbsListView.LayoutParams(-1, tile ? dp(151) : -2));
+                setLayoutParams(new AbsListView.LayoutParams(-1, tile ? dp(164) : -2));
                 setMinimumHeight(dp(70));
             }
             FrameLayout preview = wide ? new WidePreview(host) : new FrameLayout(host);
@@ -1010,12 +1055,12 @@ final class VideoShelf extends LinearLayout {
             location.setSingleLine(true);
             location.setEllipsize(TextUtils.TruncateAt.START);
             texts.addView(location);
-            progress = wide ? new PageMotion.Progress(host, Palette.surface(host), Palette.primary(host), false) : null;
-            if (progress != null) {
-                LayoutParams bar = new LayoutParams(-1, dp(5));
-                bar.topMargin = dp(9);
-                texts.addView(progress, bar);
-            }
+            progress = new PageMotion.Progress(host, Palette.surface(host), Palette.primary(host), false);
+            progress.setId(R.id.shelf_progress_bar);
+            progress.setVisibility(GONE);
+            LayoutParams bar = new LayoutParams(-1, dp(tile ? 4 : 5));
+            bar.topMargin = dp(wide ? 9 : tile ? 5 : 7);
+            texts.addView(progress, bar);
             addView(texts, portrait ? new LayoutParams(-1, -2) : new LayoutParams(0, -2, 1));
             if (libraryRow) {
                 chevron = Ui.text(host, "›", 20, Palette.textSub(host));
@@ -1056,7 +1101,7 @@ final class VideoShelf extends LinearLayout {
             name.setText(item.name);
             if (newBadge != null) {
                 boolean showNew = !item.directory && item.newlyAdded && history.openedAt(item.uri) == 0
-                        && VideoHistory.lookup(recent.entries, item.uri) == null;
+                        && watchedOf(item.uri) == null;
                 Ui.bindNewBadge(newBadge, showNew);
             }
             bound = item;
@@ -1081,31 +1126,32 @@ final class VideoShelf extends LinearLayout {
 
         private void bindSubtitle(Item item, String type, boolean searching) {
             if (type.isEmpty()) type = "视频";
+            VideoHistory.Entry seen = item.directory ? null
+                    : (item.watched != null ? item.watched : watchedOf(item.uri));
             String info;
             if (item.directory) {
                 info = item.videoCount > 0 ? item.videoCount + " 个视频" : "文件夹";
             } else {
                 info = item.bytes < 0 ? type : Util.size(item.bytes) + " · " + type;
-                if (libraryPage && !searching && item.directoryLabel != null && !item.directoryLabel.isEmpty()) {
+                if (seen == null && libraryPage && !searching && item.directoryLabel != null && !item.directoryLabel.isEmpty()) {
                     String folderName = PdfGrouping.shortName(item.directoryLabel, false);
                     if (!folderName.isEmpty()) info += " · " + folderName;
                 }
             }
-            VideoHistory.Entry seen = item.watched;
             if (seen != null) {
                 if (seen.finished) info += " · 已看完";
                 if (seen.position > 0) info += " · 续播 " + VideoHistory.time(seen.position);
                 if (seen.duration > 0) info += (seen.position > 0 ? " / " : " · ") + VideoHistory.time(seen.duration);
             }
             subtitle.setText(info);
-            if (progress != null) {
+            if (duration != null) {
                 boolean knownDuration = seen != null && seen.duration > 0;
                 duration.setVisibility(knownDuration ? VISIBLE : GONE);
                 if (knownDuration) duration.setText(VideoHistory.time(seen.duration));
-                int percent = seen == null ? -1 : VideoCompletion.percent(seen.position, seen.duration, seen.finished);
-                progress.setVisibility(percent >= 0 ? VISIBLE : GONE);
-                progress.setFraction(Math.max(0, percent) / 100f);
             }
+            int percent = seen == null ? -1 : VideoCompletion.percent(seen.position, seen.duration, seen.finished);
+            progress.setVisibility(percent >= 0 ? VISIBLE : GONE);
+            progress.setFraction(Math.max(0, percent) / 100f);
             String folder = item.directoryLabel == null ? "" : VideoDirectory.pathLabel(item.directoryLabel);
             boolean showPath = searching && !folder.isEmpty();
             location.setVisibility(showPath ? VISIBLE : GONE);

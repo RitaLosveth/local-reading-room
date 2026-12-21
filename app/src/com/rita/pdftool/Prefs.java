@@ -298,7 +298,10 @@ public class Prefs {
 
     /** 是否在列表里显示阅读进度 */
     public static boolean isShowProgress()     { return sp.getBoolean("show_progress", true); }
-    public static void setShowProgress(boolean v) { sp.edit().putBoolean("show_progress", v).apply(); }
+    public static void setShowProgress(boolean v) {
+        sp.edit().putBoolean("show_progress", v).apply();
+        progressSeq++;
+    }
 
     // ---------- 首页「最近」的排布方式 ----------
     //

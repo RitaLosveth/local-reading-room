@@ -102,13 +102,17 @@ final class Ui {
     }
 
     static void addShelfProgress(android.widget.LinearLayout column) {
+        addShelfProgress(column, 5, 7);
+    }
+
+    static void addShelfProgress(android.widget.LinearLayout column, int heightDp, int topMarginDp) {
         Context c = column.getContext();
         PageMotion.Progress bar = new PageMotion.Progress(c, Palette.surface(c), Palette.primary(c), false);
         bar.setId(R.id.shelf_progress_bar);
         bar.setVisibility(View.GONE);
         android.widget.LinearLayout.LayoutParams lp =
-                new android.widget.LinearLayout.LayoutParams(-1, dp(c, 5));
-        lp.topMargin = dp(c, 7);
+                new android.widget.LinearLayout.LayoutParams(-1, dp(c, heightDp));
+        lp.topMargin = dp(c, topMarginDp);
         column.addView(bar, lp);
     }
 

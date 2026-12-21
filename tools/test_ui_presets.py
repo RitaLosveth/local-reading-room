@@ -309,4 +309,37 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('LiquidGlass.Material.LENS', self.read('WorkspaceNav'))
         self.assertIn('palette.isLiquidGlass()', self.read('VideoActivity'))
 
+    def test_shelf_files_show_progress_bars_across_all_media(self):
+        pdf_browser = self.read('FolderBrowser')
+        self.assertIn('Ui.addShelfProgress(text);', pdf_browser)
+        self.assertIn('Ui.addShelfProgress(cell, 4, 5);', pdf_browser)
+        self.assertIn('Ui.bindShelfProgress(row, -1);', pdf_browser)
+        self.assertIn('Ui.bindShelfProgress(cell, -1);', pdf_browser)
+        self.assertIn('ShelfText.pageProgress(filePath)', pdf_browser)
+
+        home = self.read('HomeView')
+        self.assertIn('Ui.addShelfProgress(col);', home)
+        self.assertIn('Ui.addShelfProgress(cell, 4, 5);', home)
+
+        comic = self.read('ComicView')
+        self.assertIn('Ui.addShelfProgress(col);', comic)
+        self.assertIn('Ui.addShelfProgress(cell, 4, 5);', comic)
+        self.assertIn('Ui.bindShelfProgress(row, -1);', comic)
+        self.assertIn('Ui.bindShelfProgress(cell, -1);', comic)
+
+        novel = self.read('NovelView')
+        self.assertIn('Ui.addShelfProgress(col, 4, 5);', novel)
+        self.assertIn('Ui.addShelfProgress(col);', novel)
+
+        video = self.read('VideoShelf')
+        self.assertIn('progress.setId(R.id.shelf_progress_bar);', video)
+        self.assertIn('watchedOf(item.uri)', video)
+        self.assertIn('view.refreshWatchProgress();', video)
+        self.assertIn('if (duration != null)', video)
+
+        vhistory = self.read('VideoHistory')
+        self.assertIn('PROGRESS_PREFIX', vhistory)
+        self.assertIn('savedProgress(Uri uri)', vhistory)
+        self.assertIn('progressOf(Uri uri)', vhistory)
+
 if __name__ == '__main__': unittest.main(verbosity=2)
