@@ -1,5 +1,21 @@
 # 项目维护与产物保留
 
+## 2026-12-21 · 本地阅览室 v1.26.1（192）
+
+本次为 PDF、漫画与视频书架（含书库文件夹内、搜索结果、系列展开及最近/收藏的列表与网格视图）统一补齐与小说同款的阅读/观看进度横条，同步补齐小说网格进度横条、PDF/漫画书库副标题进度状态及「显示阅读进度」即时刷新，并在 `VideoHistory` 新增轻量级持久进度索引，使播放超过最近 30 条上限后回到视频库仍可保留进度与看完状态。
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式版 | [v1.26.1](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.26.1)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 本地包 | `dist/本地阅览室-v1.26.1.apk`，53,904,125 字节，与 `app/build/final.apk` 一致 |
+| 发行附件 | `local-reading-room-v1.26.1.apk`（公开 `releases/latest` 直连 HTTP 200 与下载校验通过） |
+| APK SHA-256 | `76418ee6c16c07bb5c53e560f9b5e9e53950fef200d81a178e5a071c6d8f2d61` |
+| 证书 SHA-256 | `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af` |
+| 已清理缓存 | 移除 **2,339 个生成文件**，释放 **1,611,308,060 字节（约 1,536.66 MiB / 1.50 GiB）**，覆盖 `rust/target/`、`rust/.cargo/`、`third_party/unrar/out/`、`tools/__pycache__/` 与 `app/build/` 编译中间产物 |
+| 保留项 | `app/build/final.apk`、`final.apk.idsig`、`signature-check.log`、`dist/本地阅览室-v1.26.1.apk`、`dist/SHA256.txt`、`app/debug.keystore` 与 `build/dependencies/` 下已校验的 LibVLC 3.7.7 依赖 |
+
+完整构建通过 6 套桌面回归测试、9 项构建安全检查、31 项界面契约检查（含新增的全媒体书架进度横条契约）、10 项图标检查、5 套 Rust 单测共 40 项、minSdk 24 源码（133 个 java）与字节码（347 个 class）双 API 守卫、Android Lint（No issues found）、6 处版本口径检查、16 KiB ELF 对齐与签名核对，并通过 `python -B tools/clean_cache.py` 清理本轮编译中间缓存，清理前后 6 项保留产物 SHA-256 全部核验一致。
+
 ## 2026-12-19 · 本地阅览室 v1.26.0（191）
 
 本次新增漫画单击图片放大查看与一键保存、大图预览器动图暂停/播放与原图元信息条、视频当前帧无损截图保存到相册、TXT 小说正文净化规则（纯 Java 引擎 + 实时预览管理弹窗），并完成 `ComicAnimScheduler` 抽离、桌面单元测试补充、一键安全清理脚本 `tools/clean_cache.py` 与 GitHub Actions CI 工作流接入。

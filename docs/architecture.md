@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.26.0（191）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
+> 本文以 v1.26.1（192）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
 
 ---
 
@@ -27,6 +27,12 @@ app/src/com/rita/pdftool/          Java 扁平包
 两条路并存不是冗余，而是「自研内核还不支持全部畸形 PDF」的现实兜底。
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
+
+### v1.26.1 · 全书架统一阅读与观看进度横条
+
+- **统一进度横条组件**：`Ui.addShelfProgress` 新增 `(column, heightDp, topMarginDp)` 重载，列表行统一 5dp、网格/封面卡统一 4dp，复用 `PageMotion.Progress`（`R.id.shelf_progress_bar`）；未读/未看隐藏，在读/在看按比例填充，读完/看完拉满 100%，文件夹与系列折叠项显式传 `-1` 消除列表复用残留。
+- **PDF、漫画与小说全视图覆盖**：`FolderBrowser`（PDF 书库列表与九宫格，含文件夹内、搜索与系列展开）、`HomeView`（最近/收藏九宫格）、`ComicView`（列表与多列网格）及 `NovelView`（瓦片网格）全部补齐进度横条；PDF 与漫画书库列表行有进度时副标题一并显示 `读至 xx%` / `✓ 已读`；`Prefs.setShowProgress` 同步递增 `progressSeq`，确保开关切换即时生效。
+- **视频库进度持久与实时刷新**：`VideoHistory` 新增轻量级 `progress_` 键（按文档 URI 与规范化本地路径双写），在 `save` / `clearCompletion` / `clearWatchHistory` / `move` / `RestoreBatch` 中同步维护，解决超过最近 30 条上限后视频库丢失已看进度的问题；`VideoShelf` 维护 O(1) 内存观看索引 `watchedByKey` 并回落 `savedProgress`，所有列表/网格行均展示横条与 `续播 / 已看完` 状态，退出播放器返回视频库时通过 `refreshWatchProgress` 立即刷新。
 
 ### v1.26.0 · 漫画单击放大保存、视频截屏、TXT 净化与工程自动化
 
