@@ -1,5 +1,21 @@
 # 项目维护与产物保留
 
+## 2026-12-25 · 本地阅览室 v1.27.0（194）
+
+本次完成六项功能与架构升级：新增零外部依赖原生 SQLite 按书存储层 `BookRecordStore`（WAL 模式 + 启动内存热缓存 + 自动从旧 `SharedPreferences` 平滑迁移）；从 `PdfView` / `MoreView` 抽离 `PdfPageLayout` 与 `MoreDialogs` 降低单类复杂度；视频播放器新增音频焦点与拔耳机/蓝牙断开自动暂停（`VideoAudioGuard`）、开放从外部文件管理器 `ACTION_VIEW` 打开本地视频，并补齐记忆默认倍速、单集循环与睡前定时停止；智能书库单份及批量删除重复副本支持默认勾选自动合并进度与收藏到保留文件；小说 TXT 新增分章识别扩展与自定义正则规则（`NovelChapterRules` / `NovelChapterRulesDialog`）。
+
+| 项目 | 结果 |
+| --- | --- |
+| 正式版 | [v1.27.0](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.27.0)，包名 `com.rita.pdftool`，架构 `arm64-v8a` |
+| 本地包 | `dist/本地阅览室-v1.27.0.apk`，53,936,893 字节，与 `app/build/final.apk` 一致 |
+| 发行附件 | `local-reading-room-v1.27.0.apk`（公开 `releases/latest` 直连 HTTP 200 与完整下载 SHA-256 校验通过） |
+| APK SHA-256 | `de811cb69deb2b2472e737fa6603148ef62be09fbe90b67e63d7e5f0e70b2a2f` |
+| 证书 SHA-256 | `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af` |
+| 已清理缓存 | 移除 **2,365 个生成文件**，释放 **1,611,620,221 字节（约 1,536.96 MiB / 1.50 GiB）**，覆盖 `rust/target/`、`rust/.cargo/`、`third_party/unrar/out/`、`tools/__pycache__/` 与 `app/build/` 编译中间产物 |
+| 保留项 | `app/build/final.apk`、`final.apk.idsig`、`signature-check.log`、`dist/本地阅览室-v1.27.0.apk`、`dist/SHA256.txt`、`app/debug.keystore` 与 `build/dependencies/` 下已校验的 LibVLC 3.7.7 依赖 |
+
+完整构建通过 6 套桌面回归测试（含新增的 `BookRecordStoreTest`、`PdfPageLayoutTest`、`NovelChapterRulesTest`）、9 项构建安全检查、33 项界面契约检查、10 项图标检查、5 套 Rust 单测共 40 项、minSdk 24 源码（139 个 java）与字节码（373 个 class）双 API 守卫、Android Lint（No issues found）、6 处版本口径检查、16 KiB ELF 对齐与签名核对，并通过 `python -B tools/clean_cache.py` 清理本轮编译中间缓存，清理前后 6 项保留产物 SHA-256 全部核验一致。
+
 ## 2026-12-21 · 本地阅览室 v1.26.2（193）
 
 本次在首页四板块补齐视频库总数与在看统计（作用域隔离缓存 + 后台静默刷新），为视频库新增 `全部 / 未看 / 在看 / 已看完` 四态筛选，统一 PDF、漫画、小说与视频书库的文件夹进度汇总与横条，四类书架长按菜单全面支持「标为已读 / 已看完」与「重置为未读 / 未看」，并为 100% 完成态新增完成绿横条与封面角落 `✓` 徽章区分。
