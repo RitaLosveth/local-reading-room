@@ -23,6 +23,9 @@ public class Prefs {
     // 旧版 pgidx 只保留 500 条。新记录按散列单独保存原路径，翻页不用重写整张索引。
     private static final String PATH_PREFIX = "pgpath_";
     private static SharedPreferences sp;
+    private static volatile BookRecordStore recordStore;
+    private static volatile SharedPreferences recordStoreOwner;
+    private static volatile boolean recordStoreMemoryMode;
     /** Application Context（init 时存下），给需要「本应用私有目录」判定的地方用 */
     private static Context app;
 
@@ -55,6 +58,38 @@ public class Prefs {
             purgeRemovedStores();
             migrateExcludedOnce();
             initSeenAtBaseline();
+            BookRecordStore store = BookRecordStore.openSqlite(app);
+            store.migrateFromPrefsIfNeeded(created);
+            recordStore = store;
+            recordStoreOwner = created;
+            recordStoreMemoryMode = false;
+        }
+    }
+
+    /**
+     * 获取当前按书记录存储。
+     * 生产环境固定返回原生 SQLite 存储；PC 侧单元测试通过反射替换 {@code sp} 时自动切换至内存存储。
+     */
+    private static BookRecordStore records() {
+        SharedPreferences currentSp = sp;
+        BookRecordStore s = recordStore;
+        if (s != null && recordStoreOwner == currentSp) {
+            if (recordStoreMemoryMode && currentSp != null) s.absorbFromSharedPrefs(currentSp);
+            return s;
+        }
+        synchronized (Prefs.class) {
+            currentSp = sp;
+            s = recordStore;
+            if (s != null && recordStoreOwner == currentSp) {
+                if (recordStoreMemoryMode && currentSp != null) s.absorbFromSharedPrefs(currentSp);
+                return s;
+            }
+            BookRecordStore created = BookRecordStore.openMemory();
+            if (currentSp != null) created.absorbFromSharedPrefs(currentSp);
+            recordStore = created;
+            recordStoreOwner = currentSp;
+            recordStoreMemoryMode = true;
+            return created;
         }
     }
 
@@ -199,6 +234,10 @@ public class Prefs {
     /** TXT 小说正文净化规则（纯文本序列化配置，默认空即不启用）。 */
     public static String getNovelTxtCleaner() { return sp.getString("novel_txt_cleaner", ""); }
     public static void setNovelTxtCleaner(String v) { sp.edit().putString("novel_txt_cleaner", v == null ? "" : v).apply(); }
+
+    /** TXT 小说分章识别与自定义正则规则（纯文本序列化配置，默认空即内置增强识别）。 */
+    public static String getNovelTxtChapterRules() { return sp.getString("novel_txt_chapter_rules", ""); }
+    public static void setNovelTxtChapterRules(String v) { sp.edit().putString("novel_txt_chapter_rules", v == null ? "" : v).apply(); }
 
     /**
      * 把同目录下的同系列文件折叠成一条（1.9.2）。
@@ -446,11 +485,14 @@ public class Prefs {
     private static final String K_COMIC_RTL = "comicrtl_";
 
     static boolean getComicRtlFor(String path) {
-        return path == null ? isRtlPage() : sp.getBoolean(K_COMIC_RTL + keyOf(path), isRtlPage());
+        if (path == null) return isRtlPage();
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r != null && r.comicRtl != null ? r.comicRtl : isRtlPage();
     }
 
     static void setComicRtlFor(String path, boolean rtl) {
-        if (path != null) sp.edit().putBoolean(K_COMIC_RTL + keyOf(path), rtl).apply();
+        if (path == null) return;
+        records().mutate(keyOf(path), r -> r.comicRtl = rtl);
     }
     private static final String K_BRIGHT = "br_";
 
@@ -461,63 +503,45 @@ public class Prefs {
     /** 这本书的阅读模式；没单独设置过则返回 null（调用方回退到全局 isVertical） */
     public static Boolean getVerticalFor(String path) {
         if (path == null) return null;
-        String k = K_VERT + keyOf(path);
-        // ⚠️ 用 contains 而不是 getBoolean(k, false)：后者分不清
-        // 「没存过」和「存了 false」，会把所有新书误判成横向模式。
-        if (!sp.contains(k)) return null;
-        return sp.getBoolean(k, true);
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r == null ? null : r.vertical;
     }
 
     public static void setVerticalFor(String path, boolean v) {
         if (path == null) return;
-        sp.edit().putBoolean(K_VERT + keyOf(path), v).apply();
+        records().mutate(keyOf(path), r -> r.vertical = v);
     }
 
     /** 这本书的亮度；没单独设置过则返回 null（调用方回退到全局 getBrightness） */
     public static Float getBrightnessFor(String path) {
         if (path == null) return null;
-        String k = K_BRIGHT + keyOf(path);
-        if (!sp.contains(k)) return null;
-        return sp.getFloat(k, 1f);
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r == null ? null : r.brightness;
     }
 
     public static void setBrightnessFor(String path, float v) {
         if (path == null) return;
         float c = Math.max(0.2f, Math.min(1f, v));
-        sp.edit().putFloat(K_BRIGHT + keyOf(path), c).apply();
+        records().mutate(keyOf(path), r -> r.brightness = c);
     }
 
     /**
      * 清掉这本书单独的亮度设置，回到全局默认（1.24.0）。
-     *
-     * <p>为什么不用 {@code setBrightnessFor(path, null)}：{@code SharedPreferences}
-     * 没有「写 null 表示删除」这回事，{@code putFloat} 收的是原始 float，
-     * 传 null 连编译都过不去。要用 {@code remove}。
      */
     public static void clearBrightnessFor(String path) {
         if (path == null) return;
-        sp.edit().remove(K_BRIGHT + keyOf(path)).apply();
+        records().mutate(keyOf(path), r -> r.brightness = null);
     }
 
     /**
      * 这本小说读到第几章（{@code nch_}，1.23.0）。
      *
-     * <h3>为什么进度里不带章节号</h3>
-     * {@code pg2_} 里的 page/total 是**章内**屏号，语义本身没毛病；但「哪一章」
-     * 是另一维信息。PDF 和漫画没有章节这个概念，所以那两处的 {@link Progress}
-     * 一直够用；小说需要，就单独一个键，别去改那个被三处共用的数据形状。
-     *
-     * <h3>🔴 不落盘的表现</h3>
-     * 当初只把章号塞在 {@code onSaveInstanceState} 的 Bundle 里，那玩意儿只在
-     * 「进程被系统回收后重建」时有效。用户从书架返回、再点进来（Activity 已
-     * finish，进程还活着）拿到的是 null Bundle，于是章号恒为 0 ——
-     * 实测 epub 读到第二章，杀进程重开永远回到第一章。
-     *
      * <p>没记录时返回 0（第一次读这本书就是第一章）。
      */
     public static int getNovelChapterFor(String path) {
         if (path == null) return 0;
-        return Math.max(0, sp.getInt(K_NOVEL_CH + keyOf(path), 0));
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r == null || r.novelChapter < 0 ? 0 : r.novelChapter;
     }
 
     /** 章内屏号负责兼容旧定位；全书状态另存，不能拿一章的末屏当整本读完。 */
@@ -584,17 +608,19 @@ public class Prefs {
 
     static NovelPosition getNovelPosition(String path, boolean migrate) {
         if (path == null) return null;
-        String key = keyOf(path);
-        String raw = sp.getString(K_NOVEL_BOOK + key, null);
-        if (raw == null && !sp.contains(K_NOVEL_CH + key) && getProgress(path, migrate) == null) return null;
-        return NovelPosition.decode(sp.getInt(K_NOVEL_CH + key, 0), raw);
+        BookRecordStore.Record r = records().get(keyOf(path));
+        String raw = r == null ? null : r.novelBook;
+        boolean hasChapter = r != null && r.novelChapter >= 0;
+        if (raw == null && !hasChapter && getProgress(path, migrate) == null) return null;
+        return NovelPosition.decode(hasChapter ? r.novelChapter : 0, raw);
     }
 
     static boolean clearNovelCompletion(String path) {
         NovelPosition position = getNovelPosition(path);
         if (position == null || !position.finished) return false;
         // Change the flag only: the chapter, character/image anchor and legacy screen stay intact.
-        sp.edit().putString(K_NOVEL_BOOK + keyOf(path), position.withoutCompletion().encode()).apply();
+        String encoded = position.withoutCompletion().encode();
+        records().mutate(keyOf(path), r -> r.novelBook = encoded);
         progressSeq++;
         return true;
     }
@@ -605,28 +631,28 @@ public class Prefs {
         NovelPosition old = getNovelPosition(path);
         int chapters = old != null && old.chapters > 0 ? old.chapters : 1;
         NovelPosition done = new NovelPosition(chapters - 1, chapters, -1, 1f, true);
-        String key = keyOf(path);
-        SharedPreferences.Editor edit = sp.edit()
-                .putInt(K_NOVEL_CH + key, done.chapter)
-                .putString(K_NOVEL_BOOK + key, done.encode())
-                .putBoolean("read_" + key, true);
-        indexProgress(edit, path);
-        edit.apply();
+        records().mutate(keyOf(path), r -> {
+            r.novelChapter = done.chapter;
+            r.novelBook = done.encode();
+            r.read = true;
+            if (r.path == null) r.path = path;
+        });
         progressSeq++;
     }
 
     public static void setNovelPosition(String path, Progress progress, NovelPosition position) {
         if (path == null || position == null) return;
-        // 一个 Editor 同时保存章节、全书状态和章内位置，导出或重启不会读到混搭状态。
-        // https://developer.android.com/reference/android/content/SharedPreferences.Editor#apply()
         String key = keyOf(path);
-        SharedPreferences.Editor edit = sp.edit()
-                .putInt(K_NOVEL_CH + key, position.chapter)
-                .putString(K_NOVEL_BOOK + key, position.encode());
-        if (progress != null) writeProgress(edit, path, progress.page, progress.total, progress.ratio);
-        else edit.remove("pg2_" + key).remove("pg_" + path.hashCode());
-        indexProgress(edit, path);
-        edit.apply();
+        records().mutate(key, r -> {
+            r.novelChapter = position.chapter;
+            r.novelBook = position.encode();
+            if (progress != null) writeRecordProgress(r, progress.page, progress.total, progress.ratio);
+            else { r.page = -1; r.total = 0; r.ratio = 0f; }
+            if (r.path == null) r.path = path;
+        });
+        if (progress == null && sp != null && sp.contains("pg_" + path.hashCode())) {
+            sp.edit().remove("pg_" + path.hashCode()).apply();
+        }
         progressSeq++;
     }
 
@@ -635,15 +661,18 @@ public class Prefs {
     /** 累计阅读秒数 */
     public static long getReadSeconds(String path) {
         if (path == null) return 0;
-        return sp.getLong("rt_" + keyOf(path), 0);
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r == null ? 0 : r.readSeconds;
     }
 
     public static void addReadSeconds(String path, long sec) {
         if (path == null || sec <= 0) return;
-        long cur = getReadSeconds(path);
-        // 单次上限 12 小时，防止计时器异常导致数字飞掉
-        long next = cur + Math.min(sec, 12 * 3600L);
-        indexedEdit(path).putLong("rt_" + keyOf(path), next).apply();
+        long delta = Math.min(sec, 12 * 3600L);
+        records().mutate(keyOf(path), r -> {
+            // 单次上限 12 小时，防止计时器异常导致数字飞掉
+            r.readSeconds += delta;
+            if (r.path == null) r.path = path;
+        });
     }
 
     /** 格式化成「1 小时 23 分」/「45 分钟」 */
@@ -673,12 +702,16 @@ public class Prefs {
 
     public static long getOpenTime(String path) {
         if (path == null) return 0;
-        return sp.getLong("ot_" + keyOf(path), 0);
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r == null ? 0 : r.openTime;
     }
 
     public static void setOpenTime(String path, long t) {
         if (path == null) return;
-        indexedEdit(path).putLong("ot_" + keyOf(path), t).apply();
+        records().mutate(keyOf(path), r -> {
+            r.openTime = t;
+            if (r.path == null) r.path = path;
+        });
     }
 
     // ---------- 「新」角标（1.22.0） ----------
@@ -691,23 +724,25 @@ public class Prefs {
 
     /** 是否已有「打开过」的标记（与阅读进度 pg2_ 无关） */
     public static boolean isRead(String path) {
-        return path != null && sp.getBoolean("read_" + keyOf(path), false);
+        if (path == null) return false;
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r != null && r.read;
     }
 
     /** 打开成功即标记已读；重复标记直接短路，不产生写盘 */
     public static void markRead(String path) {
         if (path == null || isRead(path)) return;
-        indexedEdit(path).putBoolean("read_" + keyOf(path), true).apply();
-        // 递增进度版本计数：漫画页 refreshIfStale() 靠 progressVersion()
-        // 判断「我画出去的状态过期了没」，已读状态变化也要触发重画
-        //（角标当场消失依赖这条链路）。
+        records().mutate(keyOf(path), r -> {
+            r.read = true;
+            if (r.path == null) r.path = path;
+        });
         progressSeq++;
     }
 
     /** 撤销「打开过」标记（「取消已读标记」场景；文件够新时角标会回来） */
     public static void unmarkRead(String path) {
         if (path == null) return;
-        sp.edit().remove("read_" + keyOf(path)).apply();
+        records().mutate(keyOf(path), r -> r.read = false);
         progressSeq++;
     }
 
@@ -1021,7 +1056,9 @@ public class Prefs {
     }
 
     static NovelStyle getNovelBookStyle(String path) {
-        return canSaveNovelBookStyle(path) ? decodeBookStyle(sp.getString(BOOK_STYLE_PREFIX + keyOf(path), null)) : null;
+        if (!canSaveNovelBookStyle(path)) return null;
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return r == null ? null : decodeBookStyle(r.novelStyle);
     }
 
     static NovelStyle effectiveNovelStyle(String path) {
@@ -1032,20 +1069,18 @@ public class Prefs {
 
     static boolean saveNovelBookStyle(String path, NovelStyle style) {
         if (!canSaveNovelBookStyle(path)) return false;
-        SharedPreferences.Editor edit = sp.edit();
-        String key = BOOK_STYLE_PREFIX + keyOf(path);
         try {
-            if (style == null) edit.remove(key); else edit.putString(key, style.toJson().toString());
-            edit.apply();
+            String encoded = style == null ? null : style.toJson().toString();
+            records().mutate(keyOf(path), r -> r.novelStyle = encoded);
             return true;
         } catch (org.json.JSONException e) { return false; }
     }
 
     static boolean bookStyleUsesFont(String id) {
         if (id == null || id.isEmpty()) return false;
-        for (java.util.Map.Entry<String, ?> entry : sp.getAll().entrySet()) {
-            if (!entry.getKey().startsWith(BOOK_STYLE_PREFIX) || !(entry.getValue() instanceof String)) continue;
-            NovelStyle style = decodeBookStyle((String) entry.getValue());
+        for (BookRecordStore.Record r : records().allRecords()) {
+            if (r.novelStyle == null) continue;
+            NovelStyle style = decodeBookStyle(r.novelStyle);
             if (style != null && id.equals(style.custom)) return true;
         }
         return false;
@@ -1149,29 +1184,23 @@ public class Prefs {
 
     static Progress getProgress(String path, boolean migrate) {
         if (path == null) return null;
-        String v = sp.getString("pg2_" + keyOf(path), null);
-        if (v == null) {
-            // 更老的格式：只存了页码
-            int old = sp.getInt("pg_" + path.hashCode(), -1);
-            if (old >= 0) {
-                if (migrate) indexedEdit(path).remove("pg_" + path.hashCode())
-                        .putString("pg2_" + keyOf(path), old + ",0,0").apply();
-                return new Progress(old, 0);
-            }
-            return null;
+        BookRecordStore.Record r = records().get(keyOf(path));
+        if (r != null && r.hasProgress()) {
+            return new Progress(Math.max(0, r.page), Math.max(0, r.total), r.ratio);
         }
-        try {
-            String[] parts = v.split(",");
-            int pg = Integer.parseInt(parts[0].trim());
-            int total = parts.length > 1 ? Integer.parseInt(parts[1].trim()) : 0;
-            float ratio = 0f;
-            if (parts.length > 2) {
-                try { ratio = Float.parseFloat(parts[2].trim()); } catch (Throwable ignored) { }
+        // 更老的格式：只存了页码（SharedPreferences 中的 pg_<hashCode>）
+        int old = sp.getInt("pg_" + path.hashCode(), -1);
+        if (old >= 0) {
+            if (migrate) {
+                records().mutate(keyOf(path), rec -> {
+                    writeRecordProgress(rec, old, 0, 0f);
+                    if (rec.path == null) rec.path = path;
+                });
+                sp.edit().remove("pg_" + path.hashCode()).apply();
             }
-            return new Progress(Math.max(0, pg), Math.max(0, total), ratio);
-        } catch (Throwable t) {
-            return null;
+            return new Progress(old, 0);
         }
+        return null;
     }
 
     public static void setProgress(String path, int page, int total) {
@@ -1182,71 +1211,42 @@ public class Prefs {
         setProgress(path, page, total, ratio);
     }
 
-    /**
-     * 带页内比例的完整版（长条页恢复用）。
-     *
-     * <p>🔴 1.12.6 补的防御：{@code page} 之前只判了 {@code < 0}，没判上限。
-     * 换书时如果 {@code onPageChanged} 恰好带着**上一本**的页码跑进来
-     * （见 {@code PdfActivity.openAndRestore} 里那段长注释描述的场景），
-     * 就会把「旧书末页」当成新书的进度写进去。以前只能靠调用顺序保证，
-     * 现在这里加一道物理上限：超过 {@code total} 就夹到末页。
-     *
-     * <p>注意 {@code total <= 0}（还没读到页数）时**不做上限判断**——
-     * 那时候写进来的页码是唯一的有效信息，不能拿 0 去夹。
-     */
     public static void setProgress(String path, int page, int total, float ratio) {
         if (path == null || page < 0) return;
-        SharedPreferences.Editor e = sp.edit();
-        writeProgress(e, path, page, total, ratio);
-        indexProgress(e, path);
-        e.apply();
+        records().mutate(keyOf(path), r -> {
+            writeRecordProgress(r, page, total, ratio);
+            if (r.path == null) r.path = path;
+        });
         progressSeq++;
     }
 
-    private static void writeProgress(SharedPreferences.Editor e, String path, int page, int total, float ratio) {
+    private static void writeRecordProgress(BookRecordStore.Record r, int page, int total, float ratio) {
         int t = Math.max(0, total);
-        if (t > 0) page = Math.min(page, t - 1);
-        float safeRatio = Float.isNaN(ratio) ? 0 : Math.max(0f, Math.min(1f, ratio));
-        e.putString("pg2_" + keyOf(path), page + "," + t + "," + safeRatio);
+        int clamped = t > 0 ? Math.min(page, t - 1) : page;
+        float safeRatio = Float.isNaN(ratio) ? 0f : Math.max(0f, Math.min(1f, ratio));
+        r.page = Math.max(0, clamped);
+        r.total = t;
+        r.ratio = safeRatio;
     }
 
-    private static void indexProgress(SharedPreferences.Editor e, String path) {
-        String key = PATH_PREFIX + keyOf(path);
-        if (!sp.contains(key)) e.putString(key, path);
-    }
-
-    private static SharedPreferences.Editor indexedEdit(String path) {
-        SharedPreferences.Editor e = sp.edit();
-        indexProgress(e, path);
-        return e;
-    }
-
-    private static Set<String> indexedPaths(java.util.Map<String, ?> data) {
-        Set<String> paths = new java.util.LinkedHashSet<>(splitPathList((String) data.get(KEY_PROGRESS_INDEX)));
-        for (java.util.Map.Entry<String, ?> entry : data.entrySet()) {
-            if (entry.getKey().startsWith(PATH_PREFIX) && entry.getValue() instanceof String) {
-                paths.add((String) entry.getValue());
-            }
+    private static Set<String> indexedPaths(List<BookRecordStore.Record> list) {
+        Set<String> paths = new java.util.LinkedHashSet<>();
+        for (BookRecordStore.Record r : list) {
+            if (r.path != null && !r.path.isEmpty()) paths.add(r.path);
         }
         return paths;
     }
 
     /** 同时识别旧版路径列表和按书索引。 */
     public static String getProgressIndexRaw() {
-        return joinPathList(new ArrayList<>(indexedPaths(sp.getAll())));
+        return joinPathList(new ArrayList<>(indexedPaths(records().allRecords())));
     }
 
-    private static final String[] HISTORY_PREFIXES = {"pg2_", "read_", "rt_", "ot_", K_NOVEL_CH, K_NOVEL_BOOK};
-
-    private static Set<String> unindexedHistory(java.util.Map<String, ?> data) {
+    private static Set<String> unindexedHistory(List<BookRecordStore.Record> list) {
         Set<String> hashes = new java.util.HashSet<>();
-        for (String key : data.keySet()) {
-            for (String prefix : HISTORY_PREFIXES) {
-                if (key.startsWith(prefix)) {
-                    String hash = key.substring(prefix.length());
-                    if (!data.containsKey(PATH_PREFIX + hash)) hashes.add(hash);
-                    break;
-                }
+        for (BookRecordStore.Record r : list) {
+            if (r.hasHistory() && (r.path == null || r.path.isEmpty())) {
+                hashes.add(r.hash);
             }
         }
         return hashes;
@@ -1255,67 +1255,84 @@ public class Prefs {
     /** 只补回有历史的书。按完整路径校验散列，不靠文件名猜测旧记录的归属。 */
     static void recoverLibraryPaths(java.util.Collection<File> files) {
         if (files == null || files.isEmpty()) return;
-        Set<String> missing = unindexedHistory(sp.getAll());
+        Set<String> missing = unindexedHistory(records().allRecords());
         if (missing.isEmpty()) return;
-        SharedPreferences.Editor edit = sp.edit();
-        boolean changed = false;
+        java.util.Map<String, String> found = new java.util.LinkedHashMap<>();
         for (File file : files) {
             if (file == null) continue;
             String path = file.getAbsolutePath();
             String hash = keyOf(path);
             if (!missing.remove(hash)) continue;
-            edit.putString(PATH_PREFIX + hash, path);
-            changed = true;
+            found.put(hash, path);
             if (missing.isEmpty()) break;
         }
-        if (changed) edit.apply();
+        if (found.isEmpty()) return;
+        records().mutateBatch(ed -> {
+            for (java.util.Map.Entry<String, String> entry : found.entrySet()) {
+                ed.edit(entry.getKey()).path = entry.getValue();
+            }
+        });
     }
 
     /** 单本和整套共用完成标记，同时清掉「新」角标。 */
     static void markPdfsFinished(List<File> books) {
-        SharedPreferences.Editor edit = sp.edit();
-        for (File file : books) {
-            String path = file.getAbsolutePath();
-            Progress old = getProgress(path);
-            int total = old != null && old.total > 0 ? old.total : 1;
-            writeProgress(edit, path, total - 1, total, 0f);
-            indexProgress(edit, path);
-            edit.putBoolean("read_" + keyOf(path), true);
-        }
-        edit.apply();
+        records().mutateBatch(ed -> {
+            for (File file : books) {
+                String path = file.getAbsolutePath();
+                String hash = keyOf(path);
+                BookRecordStore.Record cur = ed.peek(hash);
+                int total = cur != null && cur.hasProgress() && cur.total > 0 ? cur.total : 1;
+                BookRecordStore.Record r = ed.edit(hash);
+                writeRecordProgress(r, total - 1, total, 0f);
+                if (r.path == null) r.path = path;
+                r.read = true;
+            }
+        });
         progressSeq++;
     }
 
-    /**
-     * 删除单本书的阅读进度（1.14.14「取消已读标记」用）。
-     *
-     * <p>只删进度键，**保留阅读时长与打开时间**：用户取消的是「读完了」这个
-     * 标记，不是「我读过这本书」的历史。删完这本书在列表上回到「未读」，
-     * 下次打开从第 1 页开始。
-     *
-     * <p>两个键都删：{@code pg2_} 是现格式，{@code pg_} 是更早的
-     * {@code path.hashCode()} 键——只删新的会被 {@link #getProgress}
-     * 的回落逻辑从老键里再读出来，表现为「取消已读没生效」。
-     */
     public static void removeProgress(String path) {
         if (path == null) return;
         String k = keyOf(path);
-        sp.edit().remove("pg2_" + k)
-                .remove("pg_" + path.hashCode())
-                .remove(K_NOVEL_CH + k)
-                .remove(K_NOVEL_BOOK + k)
-                .apply();
+        records().mutate(k, r -> {
+            r.page = -1;
+            r.total = 0;
+            r.ratio = 0f;
+            r.novelChapter = -1;
+            r.novelBook = null;
+        });
+        if (sp != null && (sp.contains("pg_" + path.hashCode()) || recordStoreMemoryMode)) {
+            sp.edit().remove("pg_" + path.hashCode()).remove("pg2_" + k)
+                    .remove(K_NOVEL_CH + k).remove(K_NOVEL_BOOK + k).apply();
+        }
         progressSeq++;
     }
 
     /** 失败的条目保留记录。最近列表以操作完成时的值为准，仅提交一次。 */
     static void clearDeletedProgress(int scope, Set<String> removed) {
         if (removed.isEmpty()) return;
+        records().mutateBatch(ed -> {
+            for (String path : removed) {
+                String hash = keyOf(path);
+                BookRecordStore.Record existing = ed.peek(hash);
+                if (existing == null) continue;
+                BookRecordStore.Record r = ed.edit(hash);
+                r.page = -1;
+                r.total = 0;
+                r.ratio = 0f;
+                r.novelChapter = -1;
+                r.novelBook = null;
+                r.read = false;
+            }
+        });
         SharedPreferences.Editor edit = sp.edit();
         for (String path : removed) {
-            String hash = keyOf(path);
-            edit.remove("pg2_" + hash).remove("pg_" + path.hashCode())
-                    .remove(K_NOVEL_CH + hash).remove(K_NOVEL_BOOK + hash).remove("read_" + hash);
+            edit.remove("pg_" + path.hashCode());
+            if (recordStoreMemoryMode) {
+                String hash = keyOf(path);
+                edit.remove("pg2_" + hash).remove(K_NOVEL_CH + hash)
+                        .remove(K_NOVEL_BOOK + hash).remove("read_" + hash);
+            }
         }
         String recent = scope == SCOPE_NOVEL ? "novel_recent" : scope == SCOPE_COMIC ? "comic_recent" : "recent";
         List<String> list = splitPathList(sp.getString(recent, ""));
@@ -1326,17 +1343,16 @@ public class Prefs {
 
     /** 清空 PDF、漫画和小说的最近列表、阅读进度与统计，保留收藏和原文件。 */
     public static void clearAllProgress() {
+        List<BookRecordStore.Record> all = records().allRecords();
+        if (!all.isEmpty()) {
+            records().mutateBatch(ed -> {
+                for (BookRecordStore.Record item : all) {
+                    ed.edit(item.hash).clearReadingHistory();
+                }
+            });
+        }
         SharedPreferences.Editor e = sp.edit().remove("recent").remove("comic_recent").remove("novel_recent");
         for (String k : sp.getAll().keySet()) {
-            // pg2_/pg_ = 阅读进度，ot_ = 打开时间，rt_ = 阅读时长。
-            // 漏掉任何一个，列表上都会残留上一轮的显示（实测漏过 rt_）。
-            //
-            // vert_/br_ 也一起清（1.9.7 加）：它们是「按文档记的阅读模式/亮度」，
-            // 属于这本书的阅读状态。既然「清空阅读记录」的语义是抹掉所有阅读痕迹，
-            // 那就该一起清干净，否则用户清完发现每本书还记着上次的模式，会困惑。
-            //
-            // read_ 也算阅读痕迹（1.22.0）：已读标记不清的话，「清空阅读记录」
-            // 之后所有书的「新」角标不会再出现——语义上就是错的。
             if (k.startsWith(PATH_PREFIX) || k.startsWith("pg2_") || k.startsWith("pg_")
                     || k.startsWith("ot_") || k.startsWith("rt_")
                     || (k.startsWith(K_VERT) || k.startsWith(K_COMIC_RTL)) || k.startsWith(K_BRIGHT)
@@ -1345,7 +1361,6 @@ public class Prefs {
                 e.remove(k);
             }
         }
-        // 进度索引是进度的附属数据，一起清（1.14.15）
         e.remove(KEY_PROGRESS_INDEX);
         e.apply();
         progressSeq++;
@@ -1369,11 +1384,10 @@ public class Prefs {
         }
         if (extraAlivePaths != null) keep.addAll(extraAlivePaths);
 
-        java.util.Map<String, ?> data = sp.getAll();
+        List<BookRecordStore.Record> snapshot = records().allRecords();
         Set<String> gone = new java.util.HashSet<>();
-        // 同一目录下大量文件被移动时，也只枚举一次目录。
         java.util.Map<File, Set<String>> listings = new java.util.HashMap<>();
-        for (String path : indexedPaths(data)) {
+        for (String path : indexedPaths(snapshot)) {
             if (keep.contains(path)) continue;
             File file = new File(path);
             File parent = file.getParentFile();
@@ -1389,25 +1403,40 @@ public class Prefs {
         }
         if (gone.isEmpty() || version != progressSeq || (app != null && !Util.hasAllFiles(app))) return 0;
 
-        SharedPreferences.Editor edit = sp.edit();
-        int removed = 0;
-        for (String path : gone) {
-            String hash = keyOf(path);
-            for (String prefix : HISTORY_PREFIXES) {
-                if (data.containsKey(prefix + hash)) { edit.remove(prefix + hash); removed++; }
+        final int[] removed = {0};
+        records().mutateBatch(ed -> {
+            for (String path : gone) {
+                String hash = keyOf(path);
+                BookRecordStore.Record existing = ed.peek(hash);
+                if (existing == null) continue;
+                if (existing.hasProgress()) removed[0]++;
+                if (existing.read) removed[0]++;
+                if (existing.readSeconds > 0) removed[0]++;
+                if (existing.openTime > 0) removed[0]++;
+                if (existing.novelChapter >= 0) removed[0]++;
+                if (existing.novelBook != null) removed[0]++;
+                if (existing.vertical != null) removed[0]++;
+                if (existing.comicRtl != null) removed[0]++;
+                if (existing.brightness != null) removed[0]++;
+                ed.edit(hash).clearOrphanFields();
             }
-            for (String prefix : new String[]{K_VERT, K_COMIC_RTL, K_BRIGHT}) {
-                if (data.containsKey(prefix + hash)) { edit.remove(prefix + hash); removed++; }
+        });
+        if (recordStoreMemoryMode || sp.contains(KEY_PROGRESS_INDEX)) {
+            SharedPreferences.Editor edit = sp.edit();
+            for (String path : gone) {
+                String hash = keyOf(path);
+                edit.remove(PATH_PREFIX + hash).remove("pg2_" + hash).remove("read_" + hash)
+                        .remove("rt_" + hash).remove("ot_" + hash).remove(K_NOVEL_CH + hash)
+                        .remove(K_NOVEL_BOOK + hash).remove(K_VERT + hash)
+                        .remove(K_COMIC_RTL + hash).remove(K_BRIGHT + hash);
             }
-            // 更老的 pg_ 键只存 32 位哈希，不能确认属于这本书，保留到下次读取时迁移。
-            edit.remove(PATH_PREFIX + hash);
+            List<String> old = splitPathList(sp.getString(KEY_PROGRESS_INDEX, ""));
+            if (old.removeAll(gone)) edit.putString(KEY_PROGRESS_INDEX, joinPathList(old));
+            edit.apply();
         }
-        List<String> old = splitPathList((String) data.get(KEY_PROGRESS_INDEX));
-        if (old.removeAll(gone)) edit.putString(KEY_PROGRESS_INDEX, joinPathList(old));
         if (version != progressSeq) return 0;
-        edit.apply();
         progressSeq++;
-        return removed;
+        return removed[0];
     }
 
     // ============================================================
@@ -1449,6 +1478,7 @@ public class Prefs {
             "comic_anim_autoplay",  // 漫画动图自动播放
             "comic_tap_zoom",       // 漫画单击图片放大查看
             "novel_txt_cleaner",    // TXT 小说正文净化规则
+            "novel_txt_chapter_rules", // TXT 小说分章识别与自定义正则规则
             "fold_series",          // 按系列合并同名文件
             "brightness",           // 阅读亮度
             "auto_hide_sec",        // 工具栏自动收起
@@ -1500,32 +1530,39 @@ public class Prefs {
      */
     public static int resetToDefaults() {
         SharedPreferences.Editor e = sp.edit();
-        int n = 0;
+        final int[] n = {0};
         for (String k : PREF_KEYS) {
             if (sp.contains(k)) {
                 e.remove(k);
-                n++;
+                n[0]++;
             }
         }
         // sec_* 是动态键（一个分组一个），不能列进白名单，只能扫快照
         for (String k : sp.getAll().keySet()) {
             if (k.startsWith("sec_") || k.startsWith("novel_style_book_")) {
                 e.remove(k);
-                n++;
+                n[0]++;
             }
         }
+        List<BookRecordStore.Record> all = records().allRecords();
+        if (!all.isEmpty()) {
+            records().mutateBatch(ed -> {
+                for (BookRecordStore.Record item : all) {
+                    if (item.novelStyle != null) {
+                        ed.edit(item.hash).novelStyle = null;
+                        n[0]++;
+                    }
+                }
+            });
+        }
         e.apply();
-        return n;
+        return n[0];
     }
 
     // ============================================================
     //  备份：阅读进度 / 最近（1.13.1；书签与收藏 1.19.1 移除）
     // ============================================================
 
-    /**
-     * 把所有可带走的记录读成一个 {@link BackupFormat.Backup}。
-     *
-     */
     public static BackupFormat.Backup exportBackup() {
         BackupFormat.Backup b = new BackupFormat.Backup();
         copyBackupRecent(getRecentRaw(), b.recent);
@@ -1541,13 +1578,13 @@ public class Prefs {
         known.addAll(b.recent);
         known.addAll(b.comicRecent);
         known.addAll(b.novelRecent);
-        java.util.Map<String, ?> data = sp.getAll();
-        known.addAll(indexedPaths(data));
+        List<BookRecordStore.Record> all = records().allRecords();
+        known.addAll(indexedPaths(all));
         for (int scope = SCOPE_PDF; scope <= SCOPE_NOVEL; scope++) {
             String pin = resumePin(scope);
             if (!pin.isEmpty()) known.add(pin);
         }
-        Set<String> unresolved = unindexedHistory(data);
+        Set<String> unresolved = unindexedHistory(all);
         for (String path : known) {
             unresolved.remove(keyOf(path));
             if (isTransientPath(path)) continue;
@@ -1668,57 +1705,66 @@ public class Prefs {
 
     private static MergeResult mergeBackup(BackupFormat.Backup b, boolean apply) {
         MergeResult res = new MergeResult();
-        SharedPreferences.Editor batch = apply ? sp.edit() : null;
-        boolean batchChanged = false;
-        // 一个 Editor 在 apply 前无法读到前一行的写入。预览和落盘都先按路径合成唯一记录。
-        java.util.Map<String, BackupFormat.BackupProgress> records = new java.util.LinkedHashMap<>();
+        java.util.Map<String, BackupFormat.BackupProgress> recordsMap = new java.util.LinkedHashMap<>();
         for (BackupFormat.BackupProgress bp : b.progresses) {
             if (!validBackupPath(bp.path) || isTransientPath(bp.path)) continue;
-            records.merge(bp.path, bp, BackupFormat::mergeRecords);
+            recordsMap.merge(bp.path, bp, BackupFormat::mergeRecords);
         }
-        for (BackupFormat.BackupProgress bp : records.values()) {
-            Progress local = getProgress(bp.path, apply);
-            NovelPosition localNovel = Util.isNovelName(bp.path) ? getNovelPosition(bp.path, apply) : null;
-            String key = keyOf(bp.path);
-            if (BackupFormat.isFurther(bp, local, localNovel)) {
-                if (apply) {
-                    if (bp.novel != null) {
-                        batch.putInt(K_NOVEL_CH + key, bp.novel.chapter);
-                        batch.putString(K_NOVEL_BOOK + key, bp.novel.encode());
-                        if (bp.progress != null) {
-                            writeProgress(batch, bp.path, bp.progress.page, bp.progress.total, bp.progress.ratio);
-                        } else {
-                            batch.remove("pg2_" + key).remove("pg_" + bp.path.hashCode());
+        final boolean[] batchChanged = {false};
+        final List<String> legacyPgToRemove = new ArrayList<>();
+        if (apply) {
+            records().mutateBatch(ed -> {
+                for (BackupFormat.BackupProgress bp : recordsMap.values()) {
+                    Progress local = getProgress(bp.path, true);
+                    NovelPosition localNovel = Util.isNovelName(bp.path) ? getNovelPosition(bp.path, true) : null;
+                    String key = keyOf(bp.path);
+                    BookRecordStore.Record cur = ed.peek(key);
+                    if (BackupFormat.isFurther(bp, local, localNovel)) {
+                        BookRecordStore.Record r = ed.edit(key);
+                        if (bp.novel != null) {
+                            r.novelChapter = bp.novel.chapter;
+                            r.novelBook = bp.novel.encode();
+                            if (bp.progress != null) {
+                                writeRecordProgress(r, bp.progress.page, bp.progress.total, bp.progress.ratio);
+                            } else {
+                                r.page = -1; r.total = 0; r.ratio = 0f;
+                                legacyPgToRemove.add("pg_" + bp.path.hashCode());
+                            }
+                        } else if (bp.progress != null) {
+                            writeRecordProgress(r, bp.progress.page, bp.progress.total, bp.progress.ratio);
                         }
-                    } else if (bp.progress != null) {
-                        writeProgress(batch, bp.path, bp.progress.page, bp.progress.total, bp.progress.ratio);
+                        batchChanged[0] = true;
+                        res.progressUpdated++;
+                    } else if (local != null || localNovel != null) {
+                        res.progressKept++;
                     }
-                    batchChanged = true;
+                    boolean needMeta = (bp.opened && (cur == null || !cur.read))
+                            || bp.readSeconds > (cur == null ? 0 : cur.readSeconds)
+                            || bp.openTime > (cur == null ? 0 : cur.openTime)
+                            || (cur == null || cur.path == null);
+                    if (needMeta) {
+                        BookRecordStore.Record r = ed.edit(key);
+                        if (bp.opened) r.read = true;
+                        if (bp.readSeconds > r.readSeconds) r.readSeconds = bp.readSeconds;
+                        if (bp.openTime > r.openTime) r.openTime = bp.openTime;
+                        if (r.path == null) r.path = bp.path;
+                        batchChanged[0] = true;
+                    }
                 }
-                res.progressUpdated++;
-            } else if (local != null || localNovel != null) res.progressKept++;
-            if (!apply) continue;
-            if (bp.opened && !isRead(bp.path)) {
-                batch.putBoolean("read_" + key, true);
-                batchChanged = true;
+            });
+            if (!legacyPgToRemove.isEmpty() && sp != null) {
+                SharedPreferences.Editor clean = sp.edit();
+                for (String k : legacyPgToRemove) clean.remove(k);
+                clean.apply();
             }
-            long localRt = getReadSeconds(bp.path);
-            if (bp.readSeconds > localRt) {
-                batch.putLong("rt_" + key, bp.readSeconds);
-                batchChanged = true;
+            if (batchChanged[0]) progressSeq++;
+        } else {
+            for (BackupFormat.BackupProgress bp : recordsMap.values()) {
+                Progress local = getProgress(bp.path, false);
+                NovelPosition localNovel = Util.isNovelName(bp.path) ? getNovelPosition(bp.path, false) : null;
+                if (BackupFormat.isFurther(bp, local, localNovel)) res.progressUpdated++;
+                else if (local != null || localNovel != null) res.progressKept++;
             }
-            if (bp.openTime > getOpenTime(bp.path)) {
-                batch.putLong("ot_" + key, bp.openTime);
-                batchChanged = true;
-            }
-            if (!sp.contains(PATH_PREFIX + key)) {
-                batch.putString(PATH_PREFIX + key, bp.path);
-                batchChanged = true;
-            }
-        }
-        if (apply && batchChanged) {
-            batch.apply();
-            progressSeq++;
         }
 
         // ---- 最近（并集）----
@@ -1745,21 +1791,56 @@ public class Prefs {
                 || isTransientPath(oldPath) || !(scope < 0 ? BookRelink.fits(oldPath, chosen)
                 : BookRelink.fitsPicked(oldPath, chosen, scope))) return false;
         String path = Util.canonicalPath(chosen.getAbsolutePath());
-        if (isTransientPath(path)) return false;
+        return mergeBookRecords(oldPath, path);
+    }
+
+    /**
+     * 将 {@code oldPath} 的阅读进度、时长、打开时间、已读标记、收藏、最近记录、首页固定项及单书设置
+     * 合并迁移到 {@code keepPath}（取更靠前的进度与较大的时长/打开时间），同时清理 {@code oldPath} 残留。
+     * 供失效书籍重新关联与「智能书库 → 删除重复副本时合并记录」共用。
+     */
+    static boolean mergeBookRecords(String oldPath, String keepPath) {
+        if (oldPath == null || keepPath == null || oldPath.isEmpty() || keepPath.isEmpty()
+                || oldPath.equals(keepPath) || isTransientPath(oldPath) || isTransientPath(keepPath)) return false;
+        String path = Util.canonicalPath(keepPath);
+        if (oldPath.equals(path) || isTransientPath(path)) return false;
+        String oldHash = keyOf(oldPath);
+        String newHash = keyOf(path);
         BackupFormat.BackupProgress record = new BackupFormat.BackupProgress(path, getProgress(oldPath),
                 getReadSeconds(oldPath), getOpenTime(oldPath),
                 Util.isNovelName(oldPath) ? getNovelPosition(oldPath) : null, isRead(oldPath));
-        String newKey = keyOf(path);
+        NovelPosition currentNovel = Util.isNovelName(path) ? getNovelPosition(path) : null;
+        boolean further = BackupFormat.isFurther(record, getProgress(path), currentNovel);
+
+        records().mutateBatch(ed -> {
+            BookRecordStore.Record oldRec = ed.peek(oldHash);
+            BookRecordStore.Record dst = ed.edit(newHash);
+            if (further) {
+                if (record.progress != null) {
+                    writeRecordProgress(dst, record.progress.page, record.progress.total, record.progress.ratio);
+                }
+                if (record.novel != null) {
+                    dst.novelChapter = record.novel.chapter;
+                    dst.novelBook = record.novel.encode();
+                }
+            }
+            if (record.opened) dst.read = true;
+            if (record.readSeconds > dst.readSeconds) dst.readSeconds = record.readSeconds;
+            if (record.openTime > dst.openTime) dst.openTime = record.openTime;
+            dst.path = path;
+            if (oldRec != null) {
+                if (dst.vertical == null && oldRec.vertical != null) dst.vertical = oldRec.vertical;
+                if (dst.comicRtl == null && oldRec.comicRtl != null) dst.comicRtl = oldRec.comicRtl;
+                if (dst.brightness == null && oldRec.brightness != null) dst.brightness = oldRec.brightness;
+                if (Util.isNovelName(path)) {
+                    if (dst.txtEncoding == null && oldRec.txtEncoding != null) dst.txtEncoding = oldRec.txtEncoding;
+                    if (dst.novelStyle == null && oldRec.novelStyle != null) dst.novelStyle = oldRec.novelStyle;
+                }
+            }
+            ed.delete(oldHash);
+        });
+
         SharedPreferences.Editor editor = sp.edit();
-        NovelPosition current = Util.isNovelName(path) ? getNovelPosition(path) : null;
-        if (BackupFormat.isFurther(record, getProgress(path), current)) {
-            if (record.progress != null) writeProgress(editor, path, record.progress.page, record.progress.total, record.progress.ratio);
-            if (record.novel != null) editor.putInt(K_NOVEL_CH + newKey, record.novel.chapter)
-                    .putString(K_NOVEL_BOOK + newKey, record.novel.encode());
-        }
-        if (record.opened) editor.putBoolean("read_" + newKey, true);
-        if (record.readSeconds > getReadSeconds(path)) editor.putLong("rt_" + newKey, record.readSeconds);
-        if (record.openTime > getOpenTime(path)) editor.putLong("ot_" + newKey, record.openTime);
         for (String key : new String[]{"recent", "comic_recent", "novel_recent", "fav_pdf", "fav_comic", "fav_novel"}) {
             List<String> values = splitPathList(sp.getString(key, ""));
             int index = values.indexOf(oldPath);
@@ -1768,22 +1849,18 @@ public class Prefs {
                 editor.putString(key, joinPathList(new java.util.ArrayList<>(new java.util.LinkedHashSet<>(values))));
             }
         }
-        String hash = keyOf(oldPath);
         List<String> legacy = splitPathList(sp.getString(KEY_PROGRESS_INDEX, ""));
         if (legacy.remove(oldPath)) editor.putString(KEY_PROGRESS_INDEX, joinPathList(legacy));
-        editor.remove(PATH_PREFIX + hash).putString(PATH_PREFIX + newKey, path);
         for (int shelf = SCOPE_PDF; shelf <= SCOPE_NOVEL; shelf++) {
             if (oldPath.equals(resumePin(shelf))) editor.putString(resumePinKey(shelf), path);
         }
-        if (Util.isNovelName(path)) {
-            for (String prefix : new String[]{"txt_enc_", BOOK_STYLE_PREFIX}) {
-                String oldValue = sp.getString(prefix + hash, null);
-                if (oldValue != null && !sp.contains(prefix + newKey)) editor.putString(prefix + newKey, oldValue);
-                editor.remove(prefix + hash);
-            }
+        editor.remove("pg_" + oldPath.hashCode());
+        if (recordStoreMemoryMode) {
+            editor.remove(PATH_PREFIX + oldHash).remove("pg2_" + oldHash).remove(K_NOVEL_CH + oldHash)
+                    .remove(K_NOVEL_BOOK + oldHash).remove("rt_" + oldHash).remove("ot_" + oldHash)
+                    .remove("read_" + oldHash).remove("txt_enc_" + oldHash).remove(BOOK_STYLE_PREFIX + oldHash);
         }
-        editor.remove("pg2_" + hash).remove("pg_" + oldPath.hashCode()).remove(K_NOVEL_CH + hash)
-                .remove(K_NOVEL_BOOK + hash).remove("rt_" + hash).remove("ot_" + hash).remove("read_" + hash).apply();
+        editor.apply();
         progressSeq++;
         return true;
     }
@@ -1850,15 +1927,15 @@ public class Prefs {
     }
 
     static TxtNovelSource.Encoding txtEncoding(String path) {
-        return TxtNovelSource.Encoding.fromKey(sp.getString("txt_enc_" + keyOf(path), null));
+        if (path == null) return TxtNovelSource.Encoding.AUTO;
+        BookRecordStore.Record r = records().get(keyOf(path));
+        return TxtNovelSource.Encoding.fromKey(r == null ? null : r.txtEncoding);
     }
 
     static void setTxtEncoding(String path, TxtNovelSource.Encoding encoding) {
-        String key = "txt_enc_" + keyOf(path);
-        SharedPreferences.Editor edit = sp.edit();
-        if (encoding == TxtNovelSource.Encoding.AUTO) edit.remove(key);
-        else edit.putString(key, encoding.name());
-        edit.apply();
+        if (path == null) return;
+        String val = (encoding == null || encoding == TxtNovelSource.Encoding.AUTO) ? null : encoding.name();
+        records().mutate(keyOf(path), r -> r.txtEncoding = val);
     }
 
     static String scanRoot(int scope) {

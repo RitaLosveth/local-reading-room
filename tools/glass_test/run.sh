@@ -62,6 +62,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/tools/teststubs/MainActivity.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelPaper.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelTypography.java" \
+      "$PROJ/app/src/com/rita/pdftool/BookRecordStore.java" \
       "$PROJ/app/src/com/rita/pdftool/Prefs.java" \
       "$PROJ/app/src/com/rita/pdftool/BackupFormat.java" \
       "$PROJ/app/src/com/rita/pdftool/BookRelink.java" \
@@ -69,6 +70,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/EpubEntities.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelTextCleaner.java" \
+      "$PROJ/app/src/com/rita/pdftool/NovelChapterRules.java" \
       "$PROJ/app/src/com/rita/pdftool/TxtNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/EpubNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/Util.java" \

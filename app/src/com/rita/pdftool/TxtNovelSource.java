@@ -71,9 +71,13 @@ final class TxtNovelSource extends NovelSource {
         }
     }
 
-    TxtNovelSource(File f) throws IOException { this(f, Encoding.AUTO); }
+    TxtNovelSource(File f) throws IOException { this(f, Encoding.AUTO, NovelChapterRules.defaultCompiled()); }
 
     TxtNovelSource(File f, Encoding encoding) throws IOException {
+        this(f, encoding, NovelChapterRules.defaultCompiled());
+    }
+
+    TxtNovelSource(File f, Encoding encoding, NovelChapterRules.Compiled chapterRules) throws IOException {
         if (f == null || !f.isFile()) throw new IOException("文件不存在");
         if (f.length() > MAX_TEXT_BYTES) {
             throw new IOException("文件太大（" + (f.length() / 1024 / 1024)
@@ -87,7 +91,7 @@ final class TxtNovelSource extends NovelSource {
         String all = decode(raw, raw.length, encoding, true);
         raw = null; // 及时释放原始字节数组，降低大 TXT 峰值内存
 
-        Split split = splitChapters(all);
+        Split split = splitChapters(all, chapterRules == null ? NovelChapterRules.defaultCompiled() : chapterRules);
         this.titles = split.titles;
         this.texts = split.texts;
         if (this.texts.length == 0) throw new IOException("文件是空的，没有可读内容");
@@ -196,6 +200,27 @@ final class TxtNovelSource extends NovelSource {
         return (i >= 0 && i < texts.length) ? texts[i] : "";
     }
 
+    /** 拼接前若干章原始标题与正文样本（上限约 16 KB），供分章规则弹窗实时预览。 */
+    String sampleRawForChapterPreview(int maxChars) {
+        StringBuilder sb = new StringBuilder(Math.min(maxChars, 16384));
+        for (int i = 0; i < texts.length && sb.length() < maxChars; i++) {
+            if (i > 0) sb.append('\n');
+            String t = titles[i];
+            if (t != null && !t.isEmpty() && !"前言".equals(t) && !t.startsWith("第 ") ) {
+                sb.append(t).append('\n');
+            }
+            String body = texts[i];
+            if (body != null && !body.isEmpty()) {
+                int remain = maxChars - sb.length();
+                if (remain <= 0) break;
+                if (body.length() <= remain) sb.append(body);
+                else sb.append(body, 0, remain);
+                sb.append('\n');
+            }
+        }
+        return sb.toString();
+    }
+
     @Override public String title(int i) {
         return (i >= 0 && i < titles.length) ? titles[i] : "";
     }
@@ -247,16 +272,21 @@ final class TxtNovelSource extends NovelSource {
     private static final Pattern SPACE_COLLAPSE = Pattern.compile("[\\s\\u3000]+");
 
     static Split splitChapters(String all) {
+        return splitChapters(all, NovelChapterRules.defaultCompiled());
+    }
+
+    static Split splitChapters(String all, NovelChapterRules.Compiled chapterRules) {
         List<String> titles = new ArrayList<>();
         List<String> texts = new ArrayList<>();
         if (all == null || all.trim().isEmpty()) return new Split(titles, texts);
 
+        NovelChapterRules.Session chSession = (chapterRules == null
+                ? NovelChapterRules.defaultCompiled() : chapterRules).newSession();
         // 用 indexOf('\n') 游标遍历，避免 all.split("\n", -1) 瞬间分配几十万行 String[]
         StringBuilder cur = new StringBuilder();
         String curTitle = null;
         StringBuilder pendingVolume = new StringBuilder();
         boolean sawHead = false;
-        Matcher chMatcher = CHAPTER_HEAD.matcher("");
         Matcher volMatcher = VOLUME_HEAD.matcher("");
         int len = all.length();
         int pos = 0;
@@ -272,7 +302,7 @@ final class TxtNovelSource extends NovelSource {
             boolean matched = false;
             if (trimmedLen > 0 && trimmedLen <= 80) {
                 String t = all.substring(s, e);
-                if (chMatcher.reset(t).matches()) {
+                if (chSession.matches(t)) {
                     sawHead = true;
                     String body = cur.toString().trim();
                     if (!body.isEmpty() || curTitle != null) {

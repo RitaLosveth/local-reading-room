@@ -40,6 +40,10 @@ final class VideoPrefs {
         return v >= 2.5f ? 3f : 2f;
     }
     void setBoostSpeed(float value) { prefs.edit().putFloat("boost_speed", value >= 2.5f ? 3f : 2f).apply(); }
+    int speedIndex() { return Math.max(0, Math.min(5, prefs.getInt("speed_index", 2))); }
+    void setSpeedIndex(int value) { prefs.edit().putInt("speed_index", Math.max(0, Math.min(5, value))).apply(); }
+    boolean loopSingle() { return prefs.getBoolean("loop_single", false); }
+    void setLoopSingle(boolean value) { prefs.edit().putBoolean("loop_single", value).apply(); }
     void setQuickOptions(Boolean value) {
         SharedPreferences.Editor editor = prefs.edit();
         for (String key : new String[]{"resume", "auto_next", "keep_awake", "autoplay", "thumbnails"}) {

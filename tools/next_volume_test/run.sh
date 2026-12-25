@@ -48,6 +48,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$SCRIPT_DIR/R.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelPaper.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelTypography.java" \
+      "$PROJ/app/src/com/rita/pdftool/BookRecordStore.java" \
       "$PROJ/app/src/com/rita/pdftool/Prefs.java" \
       "$PROJ/app/src/com/rita/pdftool/UiPreset.java" \
       "$SCRIPT_DIR/UiPresetTest.java" \
@@ -60,9 +61,12 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/ThumbQueue.java" \
       "$PROJ/app/src/com/rita/pdftool/ImageHeaderProbe.java" \
       "$PROJ/app/src/com/rita/pdftool/ComicAnimScheduler.java" \
+      "$PROJ/app/src/com/rita/pdftool/PdfPageLayout.java" \
       "$PROJ/app/src/com/rita/pdftool/FileStatCache.java" \
       "$SCRIPT_DIR/ThumbQueueTest.java" \
       "$SCRIPT_DIR/ComicAnimSchedulerTest.java" \
+      "$SCRIPT_DIR/PdfPageLayoutTest.java" \
+      "$SCRIPT_DIR/BookRecordStoreTest.java" \
       "$PROJ/app/src/com/rita/pdftool/AutoScroller.java" \
       "$PROJ/app/src/com/rita/pdftool/BackupFormat.java" \
       "$PROJ/app/src/com/rita/pdftool/BookRelink.java" \
@@ -71,6 +75,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/EpubEntities.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelTextCleaner.java" \
+      "$PROJ/app/src/com/rita/pdftool/NovelChapterRules.java" \
       "$PROJ/app/src/com/rita/pdftool/TxtNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/EpubNovelSource.java" \
       "$PROJ/app/src/com/rita/pdftool/Util.java" \
@@ -191,6 +196,14 @@ java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ThumbQueueTest
 echo
 echo "=== 运行：漫画内联动图调度状态机 ==="
 java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.ComicAnimSchedulerTest
+
+echo
+echo "=== 运行：PDF/漫画纯 Java 几何排版 ==="
+java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.PdfPageLayoutTest
+
+echo
+echo "=== 运行：按书 SQLite 存储迁移与删重合并记录 ==="
+java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.BookRecordStoreTest
 
 java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.VideoBackupTest
 

@@ -2,7 +2,7 @@
 
 > 面向「要改这个项目的人」（包括三个月后的自己）。
 > 项目历史与逐版变更见 [`../CHANGELOG.md`](../CHANGELOG.md)。
-> 本文以 v1.26.2（193）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
+> 本文以 v1.27.0（194）源码为基准。历史条目保留当时的实现，当前验证结果见[维护记录](maintenance.md)。
 
 ---
 
@@ -27,6 +27,14 @@ app/src/com/rita/pdftool/          Java 扁平包
 两条路并存不是冗余，而是「自研内核还不支持全部畸形 PDF」的现实兜底。
 
 `ComicEngine` 也挂在同一个抽象层下，漫画可复用 PDF 的阅读器和封面渲染链路。`ThumbLoader` 另有 EPUB 封面分支：直接读取书内封面，不经过 `PdfEngine`。
+
+### v1.27.0 · 原生 SQLite 按书存储、视频体验与外部打开、删重合并记录、TXT 分章规则与超大类拆分
+
+- **原生 SQLite 按书存储（`BookRecordStore`）**：引入零外部依赖的 WAL 模式 SQLite 存储 `book_records.db`，承接 `Prefs` 中全部按书字段（路径、页进度、小说位置、时长、打开时间、已读及单书方向/亮度/编码/排版）。启动一次性全表加载进 `ConcurrentHashMap` 保证主线程 O(1) 零 I/O 读取，写入经单线程串行执行器按行或事务落盘；升级时自动从旧 `SharedPreferences` 一次性平滑迁移并精简 XML，同时在 PC 内存单测注入 `Prefs.sp` 时自动回落内存模式。
+- **超大类拆分**：从 `PdfView` 抽离零 Android 依赖的纯 Java 几何排版与页查找引擎 `PdfPageLayout`，从 `MoreView` 抽离维护/诊断/关于弹窗协作类 `MoreDialogs`，并新增 `BookRecordStoreTest`、`PdfPageLayoutTest` 与 `NovelChapterRulesTest`。
+- **视频音频防护、外部打开与高频轻量项**：新增 `VideoAudioGuard`（API 26+ `AudioFocusRequest` 与 API 33+ 非导出广播均由 API/字节码守卫隔离）负责音频焦点与 `ACTION_AUDIO_BECOMING_NOISY` 拔耳机暂停；`VideoActivity` 导出 `ACTION_VIEW` 支持从外部文件管理器打开本地视频并补齐冷启动 `Prefs.init`；`VideoPrefs` 新增 `speedIndex` 与 `loopSingle`，`VideoActivity` 新增记忆倍速、单集循环与睡前定时停止（含「播完本集后暂停」）。
+- **智能书库删重合并记录**：`Prefs.mergeBookRecords`、`VideoHistory.mergeDuplicateRecord` 与 `DuplicateBatch.Job.succeeded` 协同，单份与批量删除重复副本确认弹窗默认勾选「将待删副本的进度与收藏合并到保留文件」，删除校验成功后主线程安全合并记录。
+- **TXT 分章识别扩展与自定义规则**：新增零 Android 依赖引擎 `NovelChapterRules` 与可视化管理弹窗 `NovelChapterRulesDialog`，保留中文精准分章核心，默认扩展英文与中文序幕/尾声/番外抬头，可选纯数字序号与最多 20 条自定义分章正则，配置写入 `Prefs` 白名单 `novel_txt_chapter_rules`。
 
 ### v1.26.2 · 首页视频统计、视频库四态筛选、文件夹进度汇总、手动标态与完成视觉强化
 

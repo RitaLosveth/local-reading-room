@@ -470,14 +470,62 @@ final class SmartLibrary {
     private void confirm(List<Entry> group, DuplicateRemoval removal) {
         Entry file = removal.target;
         Runnable back = () -> duplicateDetails(group, file);
-        AppDialogs.builder(host).setTitle("永久删除这一份？")
-                .setMessage("将删除\n" + details(file) + "\n\n将保留\n" + details(removal.keep)
-                        + "\n\n只删除上方选中的文件，不进回收站。原有收藏和进度不会自动转移。")
-                .setNegativeButton("取消", (d,w) -> back.run()).setOnCancelListener(d -> back.run())
-                .setPositiveButton("删除此份", (d,w) -> remove(group, removal)).show();
+        boolean hasRecord = file.favorite || !file.unread;
+        String baseMessage = "将删除\n" + details(file) + "\n\n将保留\n" + details(removal.keep)
+                + "\n\n只删除上方选中的文件，不进回收站。";
+        AlertDialog.Builder builder = AppDialogs.builder(host).setTitle("永久删除这一份？")
+                .setNegativeButton("取消", (d, w) -> back.run()).setOnCancelListener(d -> back.run());
+        if (hasRecord) {
+            CheckBox mergeBox = new CheckBox(host);
+            mergeBox.setText("将待删副本的进度与收藏合并到保留文件");
+            mergeBox.setChecked(true);
+            mergeBox.setTextColor(Palette.textMain(host));
+            mergeBox.setPadding(Ui.dp(host, 4), Ui.dp(host, 12), 0, 0);
+            LinearLayout content = buildConfirmWithCheck(baseMessage, mergeBox);
+            builder.setView(content)
+                    .setPositiveButton("删除此份", (d, w) -> remove(group, removal, mergeBox.isChecked()));
+        } else {
+            builder.setMessage(baseMessage)
+                    .setPositiveButton("删除此份", (d, w) -> remove(group, removal, false));
+        }
+        builder.show();
     }
 
-    private void remove(List<Entry> group, DuplicateRemoval removal) {
+    private LinearLayout buildConfirmWithCheck(String message, CheckBox checkBox) {
+        LinearLayout box = new LinearLayout(host);
+        box.setOrientation(LinearLayout.VERTICAL);
+        int h = Ui.dp(host, 22), v = Ui.dp(host, 10);
+        box.setPadding(h, v, h, Ui.dp(host, 6));
+        TextView text = Ui.text(host, message, 14, Palette.textMain(host));
+        box.addView(text);
+        box.addView(checkBox);
+        return box;
+    }
+
+    private boolean mergeDuplicateRecord(Entry target, Entry keep) {
+        if (target == null || keep == null || target.kind != keep.kind) return false;
+        boolean merged;
+        if (target.kind == LibraryInventory.VIDEO) {
+            Uri oldUri = Uri.fromFile(new java.io.File(target.path));
+            Uri keepUri = Uri.fromFile(new java.io.File(keep.path));
+            Uri keepParent = VideoDirectory.parentOf(keepUri);
+            merged = new VideoHistory(host).mergeDuplicateRecord(oldUri, keepUri, keep.name, keepParent);
+        } else {
+            merged = Prefs.mergeBookRecords(target.path, keep.path);
+        }
+        if (merged) {
+            keep.favorite = keep.favorite || target.favorite;
+            if (!target.unread) {
+                keep.unread = false;
+                if ("未读".equals(keep.progress) || "未看".equals(keep.progress)) {
+                    keep.progress = target.progress;
+                }
+            }
+        }
+        return merged;
+    }
+
+    private void remove(List<Entry> group, DuplicateRemoval removal, boolean mergeRecords) {
         if (worker != null || !alive()) return;
         host.checkingLibrary(this);
         removing = removal;
@@ -514,8 +562,11 @@ final class SmartLibrary {
                     host.toast("文件已变动或无法核对，未删除。正在重新检查");
                     scan(inspected, removal.keep);
                 } else {
+                    boolean merged = mergeRecords && mergeDuplicateRecord(removal.target, removal.keep);
                     host.libraryFilesChanged(1 << removal.target.kind);
-                    host.toast("已删除 " + removal.target.name);
+                    if (merged && removal.target.kind == LibraryInventory.VIDEO) host.videoHistoryChanged();
+                    host.toast(merged ? "已删除 " + removal.target.name + "，并合并进度与收藏"
+                            : "已删除 " + removal.target.name);
                     returnToDuplicates(removal.keep);
                 }
             });
@@ -598,18 +649,28 @@ final class SmartLibrary {
         }
         if (job.count() == 0) { preview(batch, position); return; }
         int skipped = checks.duplicates.size() - job.groupCount;
-        AppDialogs.builder(host).setTitle("永久删除 " + job.count() + " 份副本？")
-                .setMessage("已选 " + job.groupCount + " 组，每组保留一份。预计节省 " + Util.size(job.bytes) + "。"
-                        + (skipped == 0 ? "" : "\n另有 " + skipped + " 组不处理。")
-                        + (job.withRecords == 0 ? "" : "\n\n待删文件中有 " + job.withRecords
-                                + " 份已收藏、读过或看过，相关记录不会自动转移。")
-                        + "\n\n删除前会逐份核对内容，无法确认时跳过。删除不进回收站，中途停止也无法撤销已完成的删除。")
-                .setNegativeButton("返回核对", (d,w) -> preview(batch, position))
-                .setOnCancelListener(d -> preview(batch, position))
-                .setPositiveButton("删除 " + job.count() + " 份", (d,w) -> runBatch(job)).show();
+        String baseMessage = "已选 " + job.groupCount + " 组，每组保留一份。预计节省 " + Util.size(job.bytes) + "。"
+                + (skipped == 0 ? "" : "\n另有 " + skipped + " 组不处理。")
+                + "\n\n删除前会逐份核对内容，无法确认时跳过。删除不进回收站，中途停止也无法撤销已完成的删除。";
+        AlertDialog.Builder builder = AppDialogs.builder(host).setTitle("永久删除 " + job.count() + " 份副本？")
+                .setNegativeButton("返回核对", (d, w) -> preview(batch, position))
+                .setOnCancelListener(d -> preview(batch, position));
+        if (job.withRecords > 0) {
+            CheckBox mergeBox = new CheckBox(host);
+            mergeBox.setText("将待删副本的进度与收藏合并到各组保留文件（涉及 " + job.withRecords + " 份）");
+            mergeBox.setChecked(true);
+            mergeBox.setTextColor(Palette.textMain(host));
+            mergeBox.setPadding(Ui.dp(host, 4), Ui.dp(host, 12), 0, 0);
+            builder.setView(buildConfirmWithCheck(baseMessage, mergeBox))
+                    .setPositiveButton("删除 " + job.count() + " 份", (d, w) -> runBatch(job, mergeBox.isChecked()));
+        } else {
+            builder.setMessage(baseMessage)
+                    .setPositiveButton("删除 " + job.count() + " 份", (d, w) -> runBatch(job, false));
+        }
+        builder.show();
     }
 
-    private void runBatch(DuplicateBatch.Job job) {
+    private void runBatch(DuplicateBatch.Job job, boolean mergeRecords) {
         if (worker != null || !alive()) return;
         host.checkingLibrary(this);
         batchJob = job;
@@ -631,6 +692,7 @@ final class SmartLibrary {
                 host.runOnUiThread(() -> {
                     if (task != worker || !alive()) return;
                     close();
+                    applyBatchRecordMerges(job, mergeRecords);
                     host.toast("已删除 " + job.removed.size() + " 份，操作中断，正在重新检查");
                     scan(inspected);
                 });
@@ -639,13 +701,29 @@ final class SmartLibrary {
             host.runOnUiThread(() -> {
                 if (task != worker || !alive()) return;
                 close();
-                showBatchResult(job);
+                int mergedCount = applyBatchRecordMerges(job, mergeRecords);
+                showBatchResult(job, mergedCount);
             });
         }, "remove-duplicates");
         worker.start();
     }
 
-    private void showBatchResult(DuplicateBatch.Job job) {
+    private int applyBatchRecordMerges(DuplicateBatch.Job job, boolean mergeRecords) {
+        if (!mergeRecords || job.succeeded.isEmpty()) return 0;
+        int merged = 0;
+        boolean videoMerged = false;
+        for (DuplicateRemoval req : job.succeeded) {
+            if (!req.target.favorite && req.target.unread) continue;
+            if (mergeDuplicateRecord(req.target, req.keep)) {
+                merged++;
+                if (req.target.kind == LibraryInventory.VIDEO) videoMerged = true;
+            }
+        }
+        if (videoMerged) host.videoHistoryChanged();
+        return merged;
+    }
+
+    private void showBatchResult(DuplicateBatch.Job job, int mergedCount) {
         int kinds = 0;
         for (Entry file : job.removed) kinds |= 1 << file.kind;
         if (kinds != 0) host.libraryFilesChanged(kinds);
@@ -657,10 +735,11 @@ final class SmartLibrary {
         };
         AppDialogs.builder(host).setTitle(pending > 0 ? "已停止批量删除" : "批量处理完成")
                 .setMessage("已删除 " + job.removed.size() + " 份，合计 " + Util.size(job.deletedBytes)
+                        + (mergedCount == 0 ? "" : "\n已将 " + mergedCount + " 份副本的进度与收藏合并到保留文件")
                         + (pending == 0 ? "" : "\n未处理 " + pending + " 份")
                         + (job.changed == 0 ? "" : "\n文件变动或无法校验，跳过 " + job.changed + " 份")
                         + (job.denied == 0 ? "" : "\n无法删除 " + job.denied + " 份，可用文件管理器处理"))
-                .setPositiveButton(job.changed > 0 ? "重新检查" : "完成", (d,w) -> back.run())
+                .setPositiveButton(job.changed > 0 ? "重新检查" : "完成", (d, w) -> back.run())
                 .setOnCancelListener(d -> back.run()).show();
     }
 

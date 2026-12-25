@@ -89,9 +89,14 @@ abstract class NovelSource {
     }
 
     static NovelSource open(File f, File tmpDir, TxtNovelSource.Encoding encoding) throws IOException {
+        return open(f, tmpDir, encoding, NovelChapterRules.defaultCompiled());
+    }
+
+    static NovelSource open(File f, File tmpDir, TxtNovelSource.Encoding encoding,
+                            NovelChapterRules.Compiled chapterRules) throws IOException {
         if (f == null || !f.isFile()) throw new IOException("文件不存在");
         if (encoding != TxtNovelSource.Encoding.AUTO && isTxt(f.getName()))
-            return new TxtNovelSource(f, encoding);
+            return new TxtNovelSource(f, encoding, chapterRules);
         byte[] h = readHead(f, 8);
         // epub 本质是 zip：PK\003\004 等
         if (h.length >= 4 && h[0] == 'P' && h[1] == 'K'
@@ -100,7 +105,7 @@ abstract class NovelSource {
             return new EpubNovelSource(f, tmpDir);
         }
         String lower = f.getName().toLowerCase(java.util.Locale.US);
-        if (lower.endsWith(".txt")) return new TxtNovelSource(f);
+        if (lower.endsWith(".txt")) return new TxtNovelSource(f, TxtNovelSource.Encoding.AUTO, chapterRules);
         // 后缀是 epub 但魔数不对：这种文件通常是下载中断的半截包
         if (lower.endsWith(".epub")) {
             throw new IOException("这个 epub 文件不完整或已损坏（不是有效的压缩包）");

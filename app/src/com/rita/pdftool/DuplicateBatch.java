@@ -68,6 +68,7 @@ final class DuplicateBatch {
         int groupCount, withRecords;
         long bytes;
         final Set<Entry> removed = new LinkedHashSet<>();
+        final List<DuplicateRemoval> succeeded = new ArrayList<>();
         long deletedBytes;
         int changed, denied;
         private volatile boolean stopping;
@@ -99,6 +100,7 @@ final class DuplicateBatch {
                     DuplicateRemoval.Outcome outcome = request.execute(monitor, check);
                     if (outcome == DuplicateRemoval.Outcome.DELETED) {
                         removed.add(request.target);
+                        succeeded.add(request);
                         deletedBytes += request.target.bytes;
                     } else if (outcome == DuplicateRemoval.Outcome.CHANGED) changed++;
                     else denied++;

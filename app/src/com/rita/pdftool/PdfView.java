@@ -915,27 +915,10 @@ public class PdfView extends View {
         final int vw = getWidth(), vh = getHeight();
         if (vw <= 0 || vh <= 0) return -1;
         if (vertical) {
-            if (pageTops == null || pageHeights == null) return -1;
-            float docY = (scrollY + vy) / Math.max(scale, 0.01f);
-            int p = pageIndexAt(docY);
-            if (p < 0 || p >= pageCount) return -1;
-            float top = pageTops[p] * scale - scrollY;
-            float pw = vw * scale;
-            float ph = pageHeights[p] * scale;
-            float left = (vw - pw) / 2f;
-            return (vx >= left && vx <= left + pw && vy >= top && vy <= top + ph) ? p : -1;
+            return PdfPageLayout.verticalPageAtPoint(pageTops, pageHeights, pageCount, vw, scrollY, scale, vx, vy);
         }
         int p = Math.max(0, Math.min(pageCount - 1, current));
-        float availW = vw * 0.96f;
-        float availH = vh * 0.96f;
-        float ratio = Math.max(0.05f, effectiveRatio(p));
-        float fitW = Math.min(availW, availH / ratio);
-        float pw = fitW * scale;
-        float ph = pw * ratio;
-        float off = pageScrollX + panX;
-        float left = (vw - pw) / 2f + off;
-        float top = (vh - ph) / 2f;
-        return (vx >= left && vx <= left + pw && vy >= top && vy <= top + ph) ? p : -1;
+        return PdfPageLayout.horizontalPageAtPoint(p, pageCount, vw, vh, effectiveRatio(p), scale, pageScrollX + panX, vx, vy);
     }
 
     static final class ComicPageImage {
@@ -1519,49 +1502,15 @@ public class PdfView extends View {
      */
     public float[] getPosition() {
         if (pageCount == 0) return new float[]{0f, 0f};
-
-        // 横向翻页：一屏一页，没有页内滚动，页码就是 current
         if (!vertical || pageTops == null) {
             return new float[]{Math.max(0, Math.min(pageCount - 1, current)), 0f};
         }
-
-        float coords = scrollY / Math.max(scale, 0.01f);   // 视口顶部的内容坐标
-
-        // 二分找出「包含视口顶部」的那一页（与 updateCurrentByScroll 共用同一份逻辑）
-        int p = pageIndexAt(coords);
-        if (p >= pageTops.length || p >= pageHeights.length) return new float[]{0f, 0f};
-
-        float h = Math.max(1f, pageHeights[p]);
-        float off = (coords - pageTops[p]) / h;
-        // 落在页间空隙（gap）里时 off 会略小于 0 或略大于 1，夹一下就好
-        return new float[]{p, Math.max(0f, Math.min(1f, off))};
+        return PdfPageLayout.verticalPosition(pageTops, pageHeights, pageCount, scrollY, scale);
     }
 
-    /**
-     * 是否已经滚到全书末尾（1.14.13）。
-     *
-     * <p>为什么不能只看 {@link #getPosition()} 的页码：最后几页比屏幕短时，
-     * 滚到最底那一刻**视口顶部**仍停在倒数第二/第三页（实测 161 页的书
-     * 停在 160、2153 页的书停在 2151），「顶部页 == total-1」这个条件
-     * 永远满足不了。可用户明明已经把最后一页看完了。
-     *
-     * <p>判据按模式分开：
-     * <ul>
-     *   <li>纵向连续滚动：scrollY 贴住内容底部（留 1.5px 浮点容差）</li>
-     *   <li>横向翻页：已经停在最后一页</li>
-     * </ul>
-     *
-     * <p>⚠️ 只判「滚到底」而不判「末页露出来」：末页刚露出一角时用户可能
-     * 还没读，只有真滚到底（最后一页的下沿贴住屏幕下沿）才算看完。
-     */
     public boolean isAtEnd() {
-        // ⚠️ 必须先确认排版就绪：contentH 还是 0 时 max 也等于 0，
-        // 会被判成「整本书一屏高」→ 打开瞬间就把书标成已读。
         if (pageCount <= 0 || !isPositionReady()) return false;
-        if (!vertical) return current >= pageCount - 1;
-        float max = Math.max(0f, contentH * scale - getHeight());
-        if (max <= 0f) return true;            // 整本书还没一屏高
-        return scrollY >= max - 1.5f;
+        return PdfPageLayout.isAtEnd(vertical, pageCount, current, contentH, scrollY, scale, getHeight());
     }
 
     /**
@@ -1600,16 +1549,7 @@ public class PdfView extends View {
      * 两者必须一致——否则会出现「页码显示 50%，位置却存在第 40 页」这种错位。
      */
     public int getOverallPercent() {
-        if (pageCount <= 1) return 0;
-        // 横向翻页：没有连续滚动，进度直接按页码算
-        if (!vertical || pageTops == null || contentH <= 0f) {
-            float p = pageCount <= 1 ? 0f : current / (float) (pageCount - 1);
-            return Math.max(0, Math.min(100, Math.round(p * 100f)));
-        }
-        float coords = scrollY / Math.max(scale, 0.01f);
-        float pos = Math.max(0f, Math.min(contentH, coords));
-        int pct = Math.round(pos / contentH * 100f);
-        return Math.max(0, Math.min(100, pct));
+        return PdfPageLayout.overallPercent(vertical, pageCount, current, contentH, scrollY, scale);
     }
 
     /** 跳首页 / 跳末页 */
@@ -1969,17 +1909,9 @@ public class PdfView extends View {
             pageHeights = new float[pageCount];
         }
         float vw = Math.max(getWidth(), 1);
-        // 1.14.12 / E6：页间距改为可配置档位（原来写死 2%）。
-        // 默认档「标准」= 0.02f，与改动前完全一致。
         gapPx = vw * gapRatio();
-        float y = gapPx;
-        for (int i = 0; i < pageCount; i++) {
-            pageHeights[i] = vw * effectiveRatio(i);
-            pageTops[i] = y;
-            y += pageHeights[i];
-            if (i + 1 < pageCount) y += gapBefore(i + 1);
-        }
-        contentH = y + gapPx;
+        contentH = PdfPageLayout.computeVertical(pageCount, vw, gapPx, this::effectiveRatio, this::gapBefore,
+                pageTops, pageHeights);
         clampScroll();
         if (Debug.ON) Debug.log("computeLayout: vw=" + vw + " contentH=" + contentH
                 + " h0=" + (pageHeights.length > 0 ? pageHeights[0] : -1)
@@ -2009,8 +1941,7 @@ public class PdfView extends View {
     }
 
     void clampScroll() {
-        float max = Math.max(0, contentH * scale - getHeight());
-        scrollY = Math.max(0, Math.min(max, scrollY));
+        scrollY = PdfPageLayout.clampScroll(scrollY, contentH, scale, getHeight());
     }
 
     boolean isAtVerticalEnd() {
@@ -3276,13 +3207,7 @@ public class PdfView extends View {
      * 保证两处页码基准绝对一致——不再各写一份遍历逻辑。
      */
     private int pageIndexAt(float y) {
-        int lo = 0, hi = pageCount - 1, p = 0;
-        while (lo <= hi) {
-            int mid = (lo + hi) >>> 1;
-            if (mid < pageTops.length && pageTops[mid] <= y) { p = mid; lo = mid + 1; }
-            else hi = mid - 1;
-        }
-        return p;
+        return PdfPageLayout.pageIndexAt(pageTops, pageCount, y);
     }
 
     /**

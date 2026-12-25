@@ -354,7 +354,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             NovelSource s = null;
             String err = null;
             try {
-                s = NovelSource.open(new File(target), getCacheDir(), encoding);
+                NovelChapterRules.Compiled rules = NovelChapterRules.compile(Prefs.getNovelTxtChapterRules());
+                s = NovelSource.open(new File(target), getCacheDir(), encoding, rules);
             } catch (Throwable t) {
                 err = String.valueOf(t.getMessage());
             }
@@ -1083,6 +1084,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             actions.add(this::chooseEncoding);
             items.add("TXT 净化规则");
             actions.add(this::openCleanerDialog);
+            items.add("TXT 分章规则");
+            actions.add(this::openChapterRulesDialog);
         }
         items.add(Prefs.isAutoNext() ? "关闭读完自动接下一卷" : "开启读完自动接下一卷");
         actions.add(() -> {
@@ -1110,6 +1113,20 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             view.restore(pg, r);
             savePosition();
             updateChrome();
+        }).show();
+    }
+
+    private void openChapterRulesDialog() {
+        if (!(source instanceof TxtNovelSource) || !loaded) return;
+        stopAuto();
+        TxtNovelSource txt = (TxtNovelSource) source;
+        String sample = txt.sampleRawForChapterPreview(16384);
+        String currentPath = path;
+        TxtNovelSource.Encoding enc = Prefs.txtEncoding(currentPath);
+        new NovelChapterRulesDialog(this, sample, () -> {
+            if (isFinishing() || isDestroyed() || !currentPath.equals(path)) return;
+            openBook(currentPath, 0, 0, 0f, enc, false);
+            toast("已按新分章规则重新识别目录");
         }).show();
     }
 

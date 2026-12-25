@@ -617,6 +617,34 @@ final class VideoHistory {
         return moveAuthorized(old, target, title, parent);
     }
 
+    /**
+     * 供智能书库删除完全一致的重复本地视频后，将待删副本的观看进度、收藏与最近记录合并到保留副本。
+     * 同时覆盖仍在最近/收藏/固定中的条目，以及已淘汰出最近 30 条但留在持久进度中的条目。
+     */
+    boolean mergeDuplicateRecord(Uri old, Uri target, String title, Uri parent) {
+        if (old == null || target == null || same(old, target)) return false;
+        if (isLocalFile(target) && !new java.io.File(target.getPath()).isFile()) return false;
+        if (find(old) != null) {
+            return move(old, target, title, parent);
+        }
+        Entry oldProgress = savedProgress(old);
+        long oldOpened = openedAt(old);
+        if (oldProgress == null && oldOpened <= 0) return false;
+        Entry cur = progressOf(target);
+        boolean finished = (oldProgress != null && oldProgress.finished) || (cur != null && cur.finished);
+        int duration = Math.max(oldProgress == null ? 0 : oldProgress.duration, cur == null ? 0 : cur.duration);
+        int position = finished ? 0 : Math.max(oldProgress == null ? 0 : oldProgress.position, cur == null ? 0 : cur.position);
+        Entry merged = new Entry(target, title, position, duration, finished, parent);
+        SharedPreferences.Editor editor = prefs.edit();
+        removeProgress(editor, old);
+        editor.remove(openedKey(old));
+        putProgress(editor, target, merged);
+        long opened = Math.max(oldOpened, openedAt(target));
+        if (opened > 0) editor.putLong(openedKey(target), opened);
+        editor.apply();
+        return true;
+    }
+
     private boolean moveAuthorized(Uri old, Uri target, String title, Uri parent) {
         List<Entry> recent = entries(), favorite = favorites();
         Entry oldRecent = lookup(recent, old), oldFavorite = lookup(favorite, old);
