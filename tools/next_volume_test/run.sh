@@ -97,6 +97,8 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/NovelSort.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoFormats.java" \
       "$PROJ/app/src/com/rita/pdftool/ReadOrderStore.java" \
+      "$PROJ/app/src/com/rita/pdftool/EpisodeRules.java" \
+      "$PROJ/app/src/com/rita/pdftool/JumpPoint.java" \
       "$PROJ/app/src/com/rita/pdftool/ReaderProgress.java" \
       "$SCRIPT_DIR/ReaderRecoveryTest.java" \
       "$PROJ/app/src/com/rita/pdftool/VideoBackup.java" \

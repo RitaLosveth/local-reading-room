@@ -340,6 +340,15 @@ public class LibraryCheckTest {
         return n;
     }
     private static void search() {
+        expect(ResourceSearch.sizeGroup(-1) == 5 && ResourceSearch.sizeGroup(0) == 1
+                && ResourceSearch.sizeGroup(10L << 20) == 2 && ResourceSearch.sizeGroup(100L << 20) == 3
+                && ResourceSearch.sizeGroup(1L << 30) == 4, "search size boundaries");
+        List<String> sample = Arrays.asList("夏日/第十二卷.cbz", "其他/夏_日（０１２）.cbz", "夏日/第十三卷.cbz");
+        ResourceSearch<String> full = new ResourceSearch<>(sample, s -> s, s -> 1, s -> s.substring(s.indexOf('/')+1));
+        expect(full.find("夏日　12", -1).equals(Arrays.asList(sample.get(1), sample.get(0))), "name first, Chinese volume");
+        expect(full.find("第１２卷 夏 日",1).equals(sample.subList(0,1)), "order and width");
+        expect(full.find("夏日 12",2).isEmpty(), "scope stays isolated");
+        expect(full.find("夏日 99",1).isEmpty(), "all tokens required");
         List<Entry> rows = new ArrayList<>();
         for (int i=0;i<10000;i++) rows.add(new Entry(""+i, "第"+i+"卷.EPUB",
                 "/Books/Series" + (i % 40) + "/第" + i + "卷.EPUB", i%4, i, null));

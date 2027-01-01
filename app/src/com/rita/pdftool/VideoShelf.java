@@ -977,9 +977,12 @@ final class VideoShelf extends LinearLayout {
             if (hasProgress) options.add("重置为未看");
             options.add("文件信息");
             if (ShelfSwipeOrder.isRecent(index)) options.add("移出最近");
+            options.add(ReadingSession.ACTION);
             options.add(ShelfDeletion.ACTION);
             AppDialogs.builder(host).setTitle(item.name).setItems(options.toArray(new String[0]), (dialog, which) -> {
                 String selected = options.get(which);
+                        if (JumpHistory.isChange(selected)) JumpHistory.beforeMark(host, item.uri);
+                        if (ReadingSession.ACTION.equals(selected)) { host.startActivity(VideoActivity.playIntent(host, item.uri, item.parent).putExtra(ReadingSession.EXTRA, true)); return; }
                 if (ShelfDeletion.ACTION.equals(selected)) {
                     ShelfDeletion.confirmVideo(host, item.uri, false);
                     return;

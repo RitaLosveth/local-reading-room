@@ -9,6 +9,27 @@ public final class ReaderRecoveryTest {
         if (!result) throw new AssertionError(message);
     }
     public static void main(String[] args) throws Exception {
+        check(EpisodeRules.action(600000, 50, 90000, 60000, true, false, -1, -1) == 90000, "intro");
+        check(EpisodeRules.action(600000, 500, 90000, 60000, false, false, -1, -1) == -1, "keep resume");
+        check(EpisodeRules.action(600000, 540000, 90000, 60000, false, false, -1, -1) == 600000, "ending");
+        check(EpisodeRules.action(600000, 540000, 90000, 60000, false, true, -1, -1) == -1, "manual credits");
+        check(EpisodeRules.action(170000, 500, 90000, 60000, true, false, -1, -1) == -1, "short video");
+        check(EpisodeRules.action(600000, 550000, 0, 60000, false, false, 1000, 550000) == 1000, "AB wins");
+        check(EpisodeRules.seconds("3601") < 0 && EpisodeRules.seconds("  ") == 0, "duration bounds");
+        for (int chapter=0; chapter<5000; chapter++) {
+            int value = ReaderProgress.novelValue(chapter, .5f, 5000, false);
+            check(ReaderProgress.novelChapter(value, 5000) == chapter, "all 5000 chapters reachable");
+            check(ReaderProgress.novelFraction(value, 5000) == .5f, "restore in-chapter position");
+        }
+        check(ReaderProgress.novelValue(4999, 1, 5000, false) < ReaderProgress.NOVEL_TICKS, "no early finish");
+        check(ReaderProgress.novelChapter(ReaderProgress.NOVEL_TICKS, 5000) == 4999, "last chapter");
+        String history = "malformed";
+        for (int i=0;i<9;i++) history = JumpPoint.prepend(history, new JumpPoint(i, .25f, false));
+        history = JumpPoint.prepend(history, new JumpPoint(8, .25f, false));
+        check(JumpPoint.list(history).size() == 5 && JumpPoint.list(history).get(4).index == 4, "5 unique jumps");
+        history = JumpPoint.prepend(history, new JumpPoint(10, 1, true, 15, 237, 3));
+        JumpPoint anchor = JumpPoint.list(history).get(0);
+        check(anchor.done && anchor.raw == 15 && anchor.character == 237 && anchor.illustration == 3, "novel jump");
         check(ReaderProgress.value(0, 0f, 1, false) == 0, "single page");
         for (int total : new int[]{2, 3, 5, 100, 1001}) {
             check(ReaderProgress.value(total - 1, 0f, total, false) == 1000, "last page");

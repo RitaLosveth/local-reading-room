@@ -116,7 +116,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         host.startActivity(playIntent(host, uri, parent));
     }
 
-    private static Intent playIntent(Activity host, Uri uri, Uri parent) {
+    static Intent playIntent(Activity host, Uri uri, Uri parent) {
         Intent intent = new Intent(host, VideoActivity.class);
         if (VideoHistory.isLocalFile(uri)) {
             // Do not put a file:// URI in Intent data; this non-exported activity opens it itself.
@@ -130,6 +130,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
+        sessionMode = new ReadingSession(this, state);
         Prefs.init(this);
         Intent launch = getIntent();
         uri = launch.getData();
@@ -181,6 +182,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         parent = parentText == null ? VideoDirectory.parentOf(uri) : Uri.parse(parentText);
         VideoHistory.Entry old = history.find(uri);
         if (parent == null && old != null) parent = old.parent;
+        folderOptions = new VideoFolderOptions(this, parent);
         title = old != null ? old.title : provisionalTitle(uri);
         if (VideoFormats.isPlaylist(title)) {
             Toast.makeText(this, "请选择视频文件，不支持播放列表", Toast.LENGTH_SHORT).show();
@@ -195,6 +197,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 : settings.speedIndex();
         scaleMode = state != null ? Math.max(0, Math.min(SCALE_LABELS.length - 1, state.getInt("scaleMode", settings.scaleMode())))
                 : settings.scaleMode();
+        if (state == null) loadFolderOptions();
+        else manualTail = state.getBoolean("manualTail");
         if (state != null) {
             portraitRequested = state.getBoolean("portraitRequested");
             if (portraitRequested && getRequestedOrientation() != ActivityInfo.SCREEN_ORIENTATION_PORTRAIT)
@@ -267,7 +271,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         TextView back = key("", "返回视频库", false, this::finish);
         setKeyIcon(back, R.drawable.ic_back, false);
         top.addView(back, keyParams(false));
-        titleView = Ui.title(this, title, 15);
+        titleView = Ui.title(this, sessionMode.label(title), 15);
         titleView.setTypeface(android.graphics.Typeface.DEFAULT_BOLD);
         if (compact) titleView.setTextColor(Color.WHITE);
         titleView.setSingleLine(true);
@@ -437,6 +441,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private void openPlayer() {
         if (!foreground || isFinishing() || isDestroyed()) return;
         opening = true;
+        firstFrame = position <= 0;
+        restoreAudio = restoreSubtitle = true;
         completed = false;
         playRequested = autoplay;
         message.setText("正在加载视频…");
@@ -464,7 +470,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     @Override public void onTitle(VideoPlayback session, String name) {
         if (!current(session)) return;
         title = name;
-        titleView.setText(name);
+        titleView.setText(sessionMode.label(name));
     }
 
     @Override public void onAspect(VideoPlayback session, double ratio) {
@@ -493,8 +499,10 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             opening = false;
             ui.removeCallbacks(openTimeout);
             message.setVisibility(View.GONE);
-            retainHistory = history.retain(uri);
-            history.markOpened(uri);
+            if (!sessionMode.temporary) {
+                retainHistory = history.retain(uri);
+                history.markOpened(uri);
+            }
             position = state.position;
             duration = state.duration;
             store();
@@ -502,11 +510,13 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         }
         if (timeline.getMax() != state.duration) timeline.setMax(state.duration);
         duration = state.duration;
+        applyTrackPreferences(state);
+        if (applyEpisodeRules(state)) return;
         updateTrackVisibility();
         updateControls();
         // Every session publishes positions as it plays. Capture only after a real frame,
         // including when preparation finished late or a new episode reused this Activity.
-        savePreviewFrame();
+        if (!sessionMode.temporary) savePreviewFrame();
         if (wasPlaying != playing()) scheduleHide();
     }
 
@@ -710,9 +720,11 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
+        sessionMode.save(out);
         capturePosition();
         out.putInt("position", completed ? 0 : position);
         out.putBoolean("watchedToEnd", watchedToEnd);
+        out.putBoolean("manualTail", manualTail);
         out.putInt("speedIndex", speedIndex);
         out.putInt("scaleMode", scaleMode);
         out.putFloat("brightness", brightness);
@@ -755,6 +767,15 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void seek(int to) {
         if (!canSeek()) return;
+        firstFrame = false;
+        manualTail = to >= duration - folderOptions.tail;
+        if (loopB > loopA && (to < loopA || to >= loopB)) loopA = loopB = -1;
+        capturePosition();
+        if (!sessionMode.temporary && (VideoCompletion.seekToEnd(to, duration) || Math.abs(to - position) >= 5000)) {
+            Uri target = uri;
+            jumps.remember(uri.toString(), true, new JumpPoint(position, 0f, false),
+                    p -> { if (target.equals(uri)) restoreJump(p); });
+        }
         if (VideoCompletion.seekToEnd(to, duration)) {
             playback.play(false);
             playback.seek(duration - 1); // 解码器仍只定位到最后一帧
@@ -776,7 +797,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void store() {
-        if (retainHistory) history.save(new VideoHistory.Entry(uri, title, completed ? 0 : position,
+        if (!sessionMode.temporary && retainHistory) history.save(new VideoHistory.Entry(uri, title, completed ? 0 : position,
                 duration, watchedToEnd, parent));
     }
 
@@ -961,7 +982,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         trackDialog(AppDialogs.builder(this).setTitle("播放倍速（自动记住）")
                 .setSingleChoiceItems(SPEED_LABELS, speedIndex, (dialog, index) -> {
                     speedIndex = index;
-                    settings.setSpeedIndex(speedIndex);
+                    if (folderOptions.remember) folderOptions.set("speed", speedIndex);
+                    else settings.setSpeedIndex(speedIndex);
                     speedButton.setText(SPEED_LABELS[speedIndex]);
                     if (playback != null && tempBoostRate <= 0f) playback.setRate(SPEEDS[speedIndex]);
                     dialog.dismiss();
@@ -979,7 +1001,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         trackDialog(AppDialogs.builder(this).setTitle("画面比例")
                 .setSingleChoiceItems(SCALE_LABELS, scaleMode, (dialog, index) -> {
                     scaleMode = index;
-                    settings.setScaleMode(scaleMode);
+                    if (folderOptions.remember) folderOptions.set("scale", scaleMode);
+                    else settings.setScaleMode(scaleMode);
                     if (scaleButton != null) scaleButton.setText(SCALE_SHORT[scaleMode]);
                     fitSurface();
                     dialog.dismiss();
@@ -1147,6 +1170,46 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         if (locked) return;
         java.util.List<String> labels = new java.util.ArrayList<>();
         java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        if (prepared && !sessionMode.temporary) {
+            Uri currentFile = uri;
+            jumps.menu(labels, actions, uri.toString(), true,
+                    p -> { if (currentFile.equals(uri)) restoreJump(p); });
+        }
+        if (prepared) sessionMode.menu(labels, actions, () -> {
+            retainHistory = history.retain(uri);
+            if (!retainHistory) {
+                sessionMode.temporary = true;
+                getIntent().putExtra(ReadingSession.EXTRA, true);
+                Toast.makeText(this, "无法保留授权，继续临时播放", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            history.markOpened(uri);
+            capturePosition();
+            store();
+            titleView.setText(sessionMode.label(title));
+            Toast.makeText(this, "已开始正常记录", Toast.LENGTH_SHORT).show();
+        });
+        if (parent != null) {
+            labels.add("当前目录 · 跳片头片尾及播放偏好");
+            actions.add(() -> {
+                VideoFolderOptions editing = folderOptions;
+                trackDialog(editing.edit(this, speedIndex, scaleMode, () -> {
+                    if (editing != folderOptions) return;
+                    loadFolderOptions();
+                    if (playback != null && tempBoostRate <= 0f) playback.setRate(SPEEDS[speedIndex]);
+                    fitSurface();
+                }));
+            });
+        }
+        if (canSeek()) {
+            labels.add(loopA < 0 ? "区间循环 · 设起点 A" : loopB < 0 ?
+                    "设终点 B（起点 " + VideoHistory.time(loopA) + "）" : "关闭 A–B 循环");
+            actions.add(this::toggleSegment);
+            if (loopA >= 0 && loopB < 0) {
+                labels.add("取消区间起点");
+                actions.add(() -> loopA = -1);
+            }
+        }
         labels.add("截取当前画面");
         actions.add(this::captureCurrentFrame);
         labels.add(settings.loopSingle() ? "关闭单集循环" : "开启单集循环");
@@ -1199,12 +1262,17 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         if (target == null || isFinishing() || isDestroyed()) return;
         if (prepared) { capturePosition(); store(); }
         releasePlayer();
+        jumps.dismiss();
         uri = target;
+        loopA = loopB = -1;
+        manualTail = false;
+        folderOptions = new VideoFolderOptions(this, parent);
+        loadFolderOptions();
         VideoHistory.Entry entry = history.find(uri);
         title = entry != null ? entry.title : provisionalTitle(uri);
         aspect = 0;
         fitSurface();
-        titleView.setText(title);
+        titleView.setText(sessionMode.label(title));
         position = entry != null && settings.resume() ? entry.position : 0;
         duration = 0;
         retainHistory = false;
@@ -1212,7 +1280,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         frameSaved = framePending = false;
         frameAttempts = 0;
         pendingAutoNext = false;
-        setIntent(playIntent(this, target, parent));
+        setIntent(playIntent(this, target, parent).putExtra(ReadingSession.EXTRA, sessionMode.temporary));
         paintFavorite();
         autoplay = start;
         findNeighbors();
@@ -1296,7 +1364,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 .setMessage(title + "\n→ " + name + "\n\n请确认这是原来的视频。关联后保留观看进度与收藏，不修改文件。")
                 .setPositiveButton("确认关联", (d, w) -> {
                     if (!recovering(oldUri)) return;
-                    if (history.find(oldUri) != null && !history.move(oldUri, target, name, folder)) {
+                    if (!sessionMode.temporary && history.find(oldUri) != null && !history.move(oldUri, target, name, folder)) {
                         Toast.makeText(this, "无法保存新位置的读取权限，请重新选择", Toast.LENGTH_SHORT).show();
                         return;
                     }
@@ -1347,7 +1415,10 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         }
         trackDialog(AppDialogs.builder(this).setTitle(subtitle ? "字幕" : "音轨")
                 .setSingleChoiceItems(labels, selected, (d, i) -> {
-                    if (prepared && current(session)) session.selectTrack(subtitle, choices.get(i).id);
+                    if (prepared && current(session)) {
+                        folderOptions.set(subtitle ? "subtitle" : "audio", i);
+                        session.selectTrack(subtitle, choices.get(i).id);
+                    }
                     d.dismiss();
                 }).setNegativeButton("取消", null).show());
     }
@@ -1496,4 +1567,86 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private int dp(float n) { return Ui.dp(this, n); }
+    private VideoFolderOptions folderOptions;
+    private boolean firstFrame, manualTail, restoreAudio, restoreSubtitle;
+    private int loopA = -1, loopB = -1;
+
+    private void loadFolderOptions() {
+        speedIndex = Math.max(0, Math.min(SPEEDS.length-1, folderOptions.get("speed", settings.speedIndex())));
+        scaleMode = Math.max(0, Math.min(SCALE_LABELS.length-1, folderOptions.get("scale", settings.scaleMode())));
+        if (speedButton != null) speedButton.setText(SPEED_LABELS[speedIndex]);
+        if (scaleButton != null) scaleButton.setText(SCALE_SHORT[scaleMode]);
+    }
+
+    private void applyTrackPreferences(VideoPlayback.State state) {
+        if (!folderOptions.remember) return;
+        if (restoreAudio && !state.audio.isEmpty()) {
+            restoreAudio = false;
+            int i = folderOptions.get("audio", -1);
+            if (i >= 0 && i < state.audio.size()) playback.selectTrack(false, state.audio.get(i).id);
+        }
+        if (restoreSubtitle && !state.subtitles.isEmpty()) {
+            restoreSubtitle = false;
+            int i = folderOptions.get("subtitle", -1);
+            if (i >= 0 && i <= state.subtitles.size()) playback.selectTrack(true, i == 0 ? -1 : state.subtitles.get(i-1).id);
+        }
+    }
+
+    private boolean applyEpisodeRules(VideoPlayback.State state) {
+        if (!state.playing || !state.seekable || state.duration <= 0 || dragging
+                || state.seekSerial < pendingSeekSerial) return false;
+        int target = EpisodeRules.action(state.duration, state.position, folderOptions.head,
+                folderOptions.tail, firstFrame, manualTail, loopA, loopB);
+        firstFrame = false;
+        if (target < 0) return false;
+        if (target == state.duration) {
+            playback.play(false);
+            onCompleted(false);
+            return true;
+        }
+        position = target;
+        pendingSeekSerial = playback.seek(position);
+        timeline.setProgress(position);
+        showTime(position);
+        store();
+        return false;
+    }
+
+    private void toggleSegment() {
+        if (!canSeek()) return;
+        capturePosition();
+        String msg;
+        if (loopA < 0) {
+            loopA = position;
+            msg = "已设起点 " + VideoHistory.time(loopA) + "，到终点时再次打开此菜单";
+        } else if (loopB >= 0) {
+            loopA = loopB = -1;
+            msg = "已关闭区间循环";
+        } else if (position - loopA < 1000) msg = "终点需比起点晚至少 1 秒";
+        else {
+            loopB = position;
+            pendingSeekSerial = playback.seek(loopA);
+            position = loopA;
+            msg = "循环播放 " + VideoHistory.time(loopA) + " – " + VideoHistory.time(loopB);
+        }
+        Toast.makeText(this, msg, Toast.LENGTH_SHORT).show();
+    }
+
+    private final JumpHistory jumps = new JumpHistory(this);
+    private void restoreJump(JumpPoint point) {
+        if (!prepared || duration <= 0 || playbackState == null || !playbackState.seekable) return;
+        completed = false;
+        manualTail = point.index >= duration - folderOptions.tail;
+        firstFrame = false;
+        loopA = loopB = -1;
+        pendingAutoNext = false;
+        watchedToEnd = false;
+        position = Math.min(point.index, duration - 1);
+        pendingSeekSerial = playback.seek(position);
+        timeline.setProgress(position);
+        showTime(position);
+        store();
+        updateControls();
+    }
+    private ReadingSession sessionMode;
 }

@@ -452,6 +452,8 @@ public class MoreView extends LinearLayout {
             }), lp);
         }
         place(actions, 4, 12);
+        addGroup("记录方式", switchRow(R.drawable.ic_import, "默认临时打开", "不改进度和最近记录，可在阅读或播放菜单保存本次进度",
+                ReadingSession.defaultMode(ctx), v -> ReadingSession.setDefault(ctx, v)));
         addGroup(null, videoCacheRow("清理预览缓存"),
                 detailRow(R.drawable.ic_folder, "视频目录与屏蔽", "管理视频目录与屏蔽列表",
                         videoDirectoryLabel(), v -> showPage(Page.VIDEO, 0)));

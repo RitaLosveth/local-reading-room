@@ -1261,11 +1261,14 @@ public class HomeView extends LinearLayout {
                 // 「删除」二字容易被理解成删文件；这里只动最近记录（1.20.0）
                 items.add(getResources().getString(R.string.action_remove_recent));
             }
+            items.add(ReadingSession.ACTION);
             items.add(ShelfDeletion.ACTION);
             AppDialogs.builder(ctx)
                     .setTitle(Util.displayName(path))
                     .setItems(items.toArray(new String[0]), (d, w) -> {
                         String chosen = items.get(w);
+                        if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, path);
+                        if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, path, false); return; }
                         if (chosen.equals(fav ? "取消收藏" : "加入收藏")) {
                             boolean now = Prefs.toggleFav(Prefs.FAV_SCOPE_PDF, path);
                             android.widget.Toast.makeText(ctx, now ? "已加入收藏" : "已取消收藏",

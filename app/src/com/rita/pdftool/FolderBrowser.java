@@ -725,11 +725,14 @@ public class FolderBrowser extends FrameLayout {
         if (done || started) items.add(done ? "取消已读标记" : "重置为未读");
         items.add("只显示所在文件夹");
         items.add("文件信息");
+        items.add(ReadingSession.ACTION);
         items.add(ShelfDeletion.ACTION);
         AppDialogs.builder(ctx)
                 .setTitle(Util.displayName(filePath))
                 .setItems(items.toArray(new String[0]), (d, w) -> {
                     String chosen = items.get(w);
+                    if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, filePath);
+                    if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, filePath, false); return; }
                     if (chosen.equals(fav ? "取消收藏" : "加入收藏")) {
                         Prefs.toggleFav(Prefs.FAV_SCOPE_PDF, filePath);
                         toast(fav ? "已取消收藏" : "已加入收藏");

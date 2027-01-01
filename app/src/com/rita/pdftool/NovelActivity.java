@@ -114,6 +114,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        sessionMode = new ReadingSession(this, b);
         setContentView(R.layout.activity_novel);
         AppDialogs.styleReaderLoading(findViewById(R.id.loading_panel));
 
@@ -183,6 +184,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
+        sessionMode.save(out);
         super.onSaveInstanceState(out);
         chromeLock.save(out);
         // ⚠️ 必须有：PdfActivity 当年漏了这一步，进程被回收后回来会跳回第一本
@@ -218,18 +220,60 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         Anim.bindPress(findViewById(R.id.btn_back));
         Anim.bindPress(findViewById(R.id.btn_menu));
 
-        progress.setMax(1000);
+        progress.setMax(ReaderProgress.NOVEL_TICKS);
+        progress.setKeyProgressIncrement(ReaderProgress.NOVEL_TICKS / 1000);
+        progress.setOnTouchListener(new View.OnTouchListener() {
+            float originY, previousX;
+            double tick;
+            private void move(float x, float y) {
+                int width = Math.max(1, progress.getWidth() - progress.getPaddingLeft() - progress.getPaddingRight());
+                boolean fine = y < originY - Ui.dp(NovelActivity.this, 40);
+                if (fine) {
+                    double span = Math.min(1d, 10d / Math.max(1, view.chapterCount()));
+                    tick += (x - previousX) * span * progress.getMax() / width;
+                } else tick = (x - progress.getPaddingLeft()) * (double) progress.getMax() / width;
+                previousX = x;
+                tick = Math.max(0, Math.min(progress.getMax(), tick));
+                int value = (int) Math.round(tick);
+                progress.setProgress(value);
+                previewChapter(value, fine);
+            }
+            @Override public boolean onTouch(View bar, MotionEvent event) {
+                if (!loaded || source == null || view.chapterCount() <= 0) return false;
+                switch (event.getActionMasked()) {
+                    case MotionEvent.ACTION_DOWN:
+                        originY = event.getY();
+                        draggingProgress = true;
+                        view.stopMotion();
+                        stopAuto();
+                        ui.removeCallbacks(hideBars);
+                        bar.getParent().requestDisallowInterceptTouchEvent(true);
+                        bar.setPressed(true);
+                        move(event.getX(), event.getY());
+                        break;
+                    case MotionEvent.ACTION_MOVE:
+                        if (draggingProgress) move(event.getX(), event.getY());
+                        break;
+                    case MotionEvent.ACTION_CANCEL:
+                    case MotionEvent.ACTION_UP:
+                        boolean commit = draggingProgress && event.getActionMasked() == MotionEvent.ACTION_UP;
+                        if (commit) move(event.getX(), event.getY());
+                        draggingProgress = false;
+                        bar.setPressed(false);
+                        bar.getParent().requestDisallowInterceptTouchEvent(false);
+                        if (commit) seekBook(progress.getProgress()); else updateChrome();
+                        scheduleBarHide();
+                        break;
+                }
+                return true;
+            }
+        });
         progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int value, boolean fromUser) {
                 if (!fromUser || suppressProgressCallback) return;
                 if (!loaded || view.chapterCount() <= 0) return;
-                if (draggingProgress) {
-                    // 拖动中只预览，松手后只排版一次目标章节。
-                    int chapter = ReaderProgress.chapter(value, view.chapterCount());
-                    pageInfo.setText("第 " + (chapter + 1) + " / " + view.chapterCount() + " 章");
-                    ReaderBottomBar.updateProgressLabels(bottomBar, "进度 " + (chapter + 1) + " / "
-                            + view.chapterCount(), value / 10);
-                } else seekBook(value);
+                if (draggingProgress) previewChapter(value, false);
+                else seekBook(value);
             }
             @Override public void onStartTrackingTouch(SeekBar sb) {
                 draggingProgress = true;
@@ -246,18 +290,30 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         });
     }
 
+    private void previewChapter(int value, boolean fine) {
+        int count = view.chapterCount();
+        int chapter = ReaderProgress.novelChapter(value, count);
+        String label = source.title(chapter);
+        ReaderTopBar.setLocation(chapterLabel, (fine ? "精调 · " : "上滑精调 · ")
+                + (label == null || label.isEmpty() ? "第 " + (chapter + 1) + " 章" : label));
+        pageInfo.setText("第 " + (chapter + 1) + " / " + count + " 章");
+        ReaderBottomBar.updateProgressLabels(bottomBar, (fine ? "精调 " : "进度 ") + (chapter + 1) + " / " + count,
+                (int) (100L * value / ReaderProgress.NOVEL_TICKS));
+    }
+
     private void seekBook(int value) {
         if (!loaded || source == null || view.chapterCount() <= 0) return;
         stopAuto();
+        rememberChapter();
         int count = view.chapterCount();
-        int chapter = ReaderProgress.chapter(value, count);
+        int chapter = ReaderProgress.novelChapter(value, count);
         readToEnd = false;
         if (view.chapter() != chapter) view.setChapter(source, chapter);
         if (value == progress.getMax()) {
             view.goToChapterEnd();
             confirmBookFinished();
         } else {
-            view.seekChapterFraction(ReaderProgress.chapterFraction(value, count));
+            view.seekChapterFraction(ReaderProgress.novelFraction(value, count));
         }
         updateChrome();
         savePosition();
@@ -582,9 +638,11 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         appliedResumeStyle = Prefs.effectiveNovelStyle(target);
         view.applyTextStyle(appliedResumeStyle);
         updateStatusBarInk();
-        view.setHorizontal(Prefs.isNovelHorizontal());
+        folder = new ReaderFolder(this, target, Prefs.SCOPE_NOVEL);
+        view.setHorizontal(!folder.vertical(!Prefs.isNovelHorizontal()));
         // 书名优先级见 displayTitle()：只在书名是缓存哈希时才用外部查到的原名
-        title.setText(displayTitle());
+        jumps.dismiss();
+        title.setText(sessionMode.label(displayTitle()));
 
         // 章号三个来源，优先级从高到低：Bundle（进程被回收后重建）→ Prefs（普通重开）
         // → 0（第一次读）。⚠️ 少了中间那一层就会出现「epub 读到第二章，
@@ -611,11 +669,15 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (readerResumed) resumeAt = System.currentTimeMillis();
         favorite.bind(target, Prefs.FAV_SCOPE_NOVEL);
         savePosition();
+        if (!sessionMode.temporary) recordOpened(target);
+        updateChrome();
+    }
+
+    private void recordOpened(String target) {
         Prefs.markRead(target);
         // 列表、系统选书和外部打开都只在成功加载后写入「最近」。
         NovelView.pushRecent(target);
         Prefs.setOpenTime(target, System.currentTimeMillis());
-        updateChrome();
     }
 
     /**
@@ -671,6 +733,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     /** 存进度：章内屏号进 pg2_，章号单独进 nch_ */
     private void savePosition() {
+        if (sessionMode.temporary) return;
         if (!loaded || source == null || path == null || stylePanel != null) return;
         int total = view.pageCount();
         if (total <= 0) return;
@@ -691,7 +754,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void saveReadTime() {
         long start = resumeAt;
         resumeAt = 0;
-        if (!loaded || path == null || start <= 0) return;
+        if (sessionMode.temporary || !loaded || path == null || start <= 0) return;
         long sec = Math.min(12 * 3600L, (System.currentTimeMillis() - start) / 1000);
         if (sec < 1) return;
         Prefs.addReadSeconds(path, sec);
@@ -709,8 +772,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         pageInfo.setText((view.page() + 1) + " / " + Math.max(1, total));
         if (draggingProgress) return;
         suppressProgressCallback = true;
-        progress.setProgress(ReaderProgress.sliderValue(view.chapter(), view.chapterFraction(),
-                view.chapterCount(), true, readToEnd && view.isAtEnd()));
+        progress.setProgress(ReaderProgress.novelValue(view.chapter(), view.chapterFraction(),
+                view.chapterCount(), readToEnd && view.isAtEnd()));
         suppressProgressCallback = false;
     }
 
@@ -1087,6 +1150,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void jumpToText(NovelSource book, int chapter, int offset) {
         if (source != book || !loaded) return;
         stopAuto();
+        rememberChapter();
+        readToEnd = false;
         view.setChapter(book, chapter);
         if (offset > 0) view.seekToChar(offset);
         savePosition();
@@ -1122,6 +1187,28 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             items.add("本章插图（" + pics.size() + " 张）");
             actions.add(() -> showChapterIllustrations(pics));
         }
+        if (loaded && !sessionMode.temporary && folder != null && folder.available) {
+            items.add(folder.enabled() ? "取消本目录阅读方式" : "本目录记住阅读方式");
+            actions.add(() -> {
+                if (folder.enabled()) {
+                    folder.clear();
+                    view.setHorizontal(Prefs.isNovelHorizontal());
+                    updateChrome();
+                    toast("已恢复全局阅读方式");
+                } else {
+                    folder.save(!view.isHorizontal(), false, false, 1f);
+                    toast("已启用本目录阅读方式");
+                }
+            });
+        }
+        if (loaded && !sessionMode.temporary) jumps.menu(items, actions, path, false, this::restoreJump);
+        if (loaded) sessionMode.menu(items, actions, () -> {
+            resumeAt = System.currentTimeMillis();
+            recordOpened(path);
+            savePosition();
+            title.setText(displayTitle());
+            toast("已开始正常记录");
+        });
         items.add("文件信息");
         actions.add(this::showFileInfo);
         if (NovelSource.isTxt(path)) {
@@ -1195,7 +1282,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                         (dialog, option) -> {
                             stopAuto();
                             boolean horizontal = option == 1;
-                            Prefs.setNovelHorizontal(horizontal);
+                            if (folder != null && folder.enabled()) {
+                                if (!sessionMode.temporary) folder.save(!horizontal, false, false, 1f);
+                            } else Prefs.setNovelHorizontal(horizontal);
                             view.setHorizontal(horizontal);
                             savePosition();
                             updateChrome();
@@ -1493,6 +1582,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         savePosition();
         saveReadTime();
         setIntent(intent);
+        sessionMode = new ReadingSession(this, null);
         stopAuto();
         // 换书前先清掉上一本留下的缓存副本（1.24.0）。
         // 不清的话 tempCopy 会被新副本覆盖，旧那份就再没人认领，
@@ -1514,4 +1604,30 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         Uri u = intent.getData();
         if (u != null) openFromUri(u);
     }
+    private ReaderFolder folder;
+    private final JumpHistory jumps = new JumpHistory(this);
+    private void rememberChapter() {
+        if (sessionMode.temporary || !loaded || source == null || view.pageCount() <= 0) return;
+        final String book = path;
+        jumps.remember(book, false, new JumpPoint(view.chapter(), view.chapterFraction(),
+                readToEnd && view.isAtEnd(), source.fileIndex(view.chapter()), view.currentChar(),
+                view.currentIllustration()), p -> { if (book.equals(path)) restoreJump(p); });
+    }
+
+    private void restoreJump(JumpPoint p) {
+        if (!loaded || source == null || p.raw < 0 || p.raw >= source.chapterCount()) return;
+        stopAuto();
+        view.stopMotion();
+        int chapter = source.readingIndex(p.raw);
+        readToEnd = false;
+        view.setChapter(source, chapter);
+        if (p.done && chapter == source.chapterCount() - 1) {
+            view.goToChapterEnd();
+            readToEnd = true;
+        } else view.seekToPosition(p.character, p.illustration);
+        updateChrome();
+        savePosition();
+    }
+
+    private ReadingSession sessionMode;
 }

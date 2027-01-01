@@ -333,6 +333,7 @@ public class PdfView extends View {
     // ---------- 视图状态 ----------
     int current = 0;
     volatile float scale = 1f;
+    float initialZoom = 1f;
     float scrollY = 0f;
     float pageScrollX = 0f;
     /**
@@ -809,7 +810,7 @@ public class PdfView extends View {
         pageRatios = new float[pageCount];
         Arrays.fill(pageRatios, DEFAULT_RATIO);
         current = 0;
-        scale = 1f;
+        scale = initialZoom;
         scrollY = 0;
         pageScrollX = 0;
         panX = 0;

@@ -58,15 +58,21 @@ final class WorkspaceView extends LinearLayout {
     private Thread videoCountThread;
     private TextView videoPlateHint;
     private SearchSnapshot lastSearch;
+    private int filterStatus, filterBytes;
+    private boolean onlyFavorites;
+    private static final String[] STATUS = {"全部进度", "未开始", "进行中", "已完成"};
+    private static final String[] SIZE = {"全部大小", "小于 10 MiB", "10–100 MiB", "100 MiB–1 GiB", "至少 1 GiB", "大小未知"};
 
     private static final class SearchSnapshot {
+        final List<Item> rows;
         final ResourceSearch<Item> index;
         final long created;
         final int revision;
         final boolean partial, videos;
 
         SearchSnapshot(List<Item> ordered, int revision, boolean partial, boolean videos) {
-            index = new ResourceSearch<>(ordered, WorkspaceView::searchText, item -> item.kind);
+            rows = ordered;
+            index = new ResourceSearch<>(ordered, WorkspaceView::searchText, item -> item.kind, item -> item.title);
             created = android.os.SystemClock.uptimeMillis();
             this.revision = revision;
             this.partial = partial;
@@ -80,7 +86,7 @@ final class WorkspaceView extends LinearLayout {
     }
 
     private static String searchText(Item item) {
-        return item.title + " " + (item.path == null ? Uri.decode(item.video.uri.toString()) : item.path);
+        return item.title + "/" + (item.path == null ? Uri.decode(item.video.uri.toString()) : item.path);
     }
     private static final String PERF = "RustPDFPerf";
     private static final String[] FORMATS = {"PDF", "漫画", "小说", "视频"};
@@ -90,8 +96,11 @@ final class WorkspaceView extends LinearLayout {
     private static final class Item {
         String path, title, subtitle, resumeProgress; int kind; long opened;
         VideoHistory.Entry video;
-        boolean active, nextEpisode, pinned, missing;
+        boolean active, nextEpisode, pinned, missing, nextVolume;
+        HomeResumePins.Pin originalPin;
+        String seriesDetail = "";
         int percent = -1;
+        long bytes = -2;
     }
 
     WorkspaceView(MainActivity host, SwipePager legacy, Bundle saved) {
@@ -179,6 +188,9 @@ final class WorkspaceView extends LinearLayout {
             if (direct >= 0) legacyType = direct;
             else if ("settings".equals(destination)) legacyType = 4;
             savedScroll = saved.getInt("workspace.scroll", 0);
+            filterStatus = saved.getInt("search.status", 0);
+            filterBytes = saved.getInt("search.bytes", 0);
+            onlyFavorites = saved.getBoolean("search.onlyFavorites");
             query = saved.getString("workspace.query", "");
             allRecent = saved.getBoolean("workspace.allRecent", false);
             restoredRows = saved.getInt("workspace.rows", 0);
@@ -191,6 +203,9 @@ final class WorkspaceView extends LinearLayout {
         out.putString("workspace.destination", destination); out.putInt("workspace.format", format);
         out.putInt("workspace.legacy", legacyType); out.putInt("workspace.scroll", scroll == null ? savedScroll : scroll.getScrollY());
         out.putInt("workspace.rows", visibleCount);
+        out.putInt("search.status", filterStatus);
+        out.putInt("search.bytes", filterBytes);
+        out.putBoolean("search.onlyFavorites", onlyFavorites);
         out.putString("workspace.query", query); out.putBoolean("workspace.allRecent", allRecent);
         out.putInt("workspace.legacyTab", host.workspaceShelfTab(legacyType));
     }
@@ -347,7 +362,11 @@ final class WorkspaceView extends LinearLayout {
         }
         if (!homeOverview) add(action(query.isEmpty() ? "搜索名称或路径…" : "搜索：" + query + " · 修改", this::search), 6);
         boolean globalQuery = "library".equals(destination) && !query.isEmpty();
-        if (!globalQuery) lastSearch = null;
+        if (!globalQuery) { lastSearch = null; filterStatus = filterBytes = 0; onlyFavorites = false; }
+        else add(action(STATUS[filterStatus] + " · " + SIZE[filterBytes]
+                + (onlyFavorites ? " · 只看收藏" : " · 筛选"), this::searchFilters), 6);
+        final int status = filterStatus, size = filterBytes;
+        final boolean starred = onlyFavorites;
         SearchSnapshot previous = lastSearch;
         if (globalQuery) add(action("刷新搜索结果", () -> { lastSearch = null; savedScroll = 0; render(); }), 0);
         TextView loading = Ui.text(host, globalQuery ? "正在搜索书库与已授权目录…" : "正在读取本机记录…", 13, Palette.textSub(host));
@@ -367,13 +386,12 @@ final class WorkspaceView extends LinearLayout {
                 if (globalQuery) {
                     snapshot = previous != null && previous.reusable(kind) ? previous : searchSnapshot(kind);
                     loadedItems = snapshot.index.find(searchQuery, kind);
+                    if (status != 0 || size != 0 || starred) filterResults(loadedItems, status, size, starred);
                     incomplete = snapshot.partial && (kind < 0 || kind == 3);
                 } else {
                     loadedItems = "library".equals(route) ? readLibrary(kind, true) : readItems("favorites".equals(route), kind);
-                    if (!searchQuery.isEmpty()) {
-                        String term = searchQuery.toLowerCase(java.util.Locale.ROOT);
-                        loadedItems.removeIf(item -> !searchText(item).toLowerCase(java.util.Locale.ROOT).contains(term));
-                    }
+                    if (!searchQuery.isEmpty()) loadedItems = new ResourceSearch<>(loadedItems,
+                            WorkspaceView::searchText, item -> item.kind, item -> item.title).find(searchQuery, kind);
                 }
                 if (Thread.currentThread().isInterrupted()) return;
                 loadedResume = showResume ? chooseResumes(loadedItems, kind) : Collections.emptyList();
@@ -411,6 +429,10 @@ final class WorkspaceView extends LinearLayout {
                         13, Palette.textSub(host)), 10);
                 if (showResume) {
                     if (!resume.isEmpty()) showResumeGroup(resume, true);
+                    else if (homeOptions().getBoolean("fixed", false)) {
+                        titleRow("接着看", "显示设置", this::homeSettings);
+                        addEmpty("还没有固定内容", "在最近记录中长按文件，可固定单个文件或整个系列。", false);
+                    }
                     else if (!items.isEmpty()) {
                         titleRow("接着看", "打开文件", () -> host.chooseLocalFile());
                         addEmpty("首页已隐藏当前记录", "其他位置的记录仍完整保留，重新打开后会再次出现在这里。", false);
@@ -457,16 +479,36 @@ final class WorkspaceView extends LinearLayout {
         }));
     }
 
+    private android.content.SharedPreferences homeOptions() {
+        return host.getSharedPreferences("home_options", 0);
+    }
+
+    private boolean sameSeries(Item a, Item b) {
+        if (a.kind != b.kind) return false;
+        String key = parentKey(a);
+        return key != null && key.equals(parentKey(b));
+    }
+
     private List<Item> chooseResumes(List<Item> items, int kind) {
+        int limit = homeOptions().getInt("count", 3);
+        boolean fixedOnly = homeOptions().getBoolean("fixed", false);
+        List<HomeResumePins.Hidden> hidden = resumePins.hiddenEntries();
+        long deadline = android.os.SystemClock.uptimeMillis() + 1500L;
         List<Item> selected = new ArrayList<>(HomeResumePins.LIMIT);
         for (HomeResumePins.Pin pin : resumePins.entries()) {
             if (kind >= 0 && pin.kind != kind) continue;
             Item item = pin.video == null ? bookItem(pin.kind, pin.path) : videoItem(pin.video);
+            if (pin.series) {
+                for (Item last : items) {
+                    if (!last.missing && sameSeries(last, item)) { item = last; break; }
+                }
+                item = seriesTarget(item, hidden, deadline, true);
+            }
             item.pinned = true;
+            item.originalPin = pin;
             selected.add(item);
         }
-        if (selected.size() == HomeResumePins.LIMIT) return selected;
-        List<HomeResumePins.Hidden> hidden = resumePins.hiddenEntries();
+        if (fixedOnly || selected.size() >= limit) return selected;
         List<Item> visible = new ArrayList<>(items.size());
         for (Item item : items) {
             if (!HomeResumePins.isHidden(hidden, item.kind, item.path,
@@ -474,16 +516,29 @@ final class WorkspaceView extends LinearLayout {
                 visible.add(item);
             }
         }
-        addResumeCandidate(selected, chooseResume(visible, hidden));
+        if (!visible.isEmpty()) {
+            Item newest = visible.get(0);
+            if (newest.percent == 100 && !newest.missing) {
+                Item next = seriesTarget(newest, hidden, deadline, false);
+                if (next.nextVolume || next.nextEpisode) appendCandidate(selected, next);
+            }
+        }
         for (Item item : visible) {
-            if (selected.size() == HomeResumePins.LIMIT) break;
-            if (canResume(item)) addResumeCandidate(selected, item);
+            if (selected.size() >= limit) break;
+            if (canResume(item)) appendCandidate(selected, item);
+        }
+        if (selected.isEmpty()) for (Item item : visible) {
+            if (!item.missing) { selected.add(item); break; }
         }
         return selected;
     }
 
-    private static void addResumeCandidate(List<Item> selected, Item item) {
-        if (item != null && !containsResume(selected, item)) selected.add(item);
+    private void appendCandidate(List<Item> selected, Item item) {
+        if (item == null || containsResume(selected, item)) return;
+        for (Item prior : selected) {
+            if ((prior.originalPin == null || prior.originalPin.series) && sameSeries(item, prior)) return;
+        }
+        selected.add(item);
     }
 
     private static boolean containsResume(List<Item> selected, Item item) {
@@ -499,36 +554,92 @@ final class WorkspaceView extends LinearLayout {
         return item.active && !item.missing && (item.video == null || videoSettings.resume());
     }
 
-    private Item chooseResume(List<Item> items, List<HomeResumePins.Hidden> hidden) {
-        if (items.isEmpty()) return null;
-        Item newest = items.get(0);
-        if (newest.video != null && newest.video.finished) {
-            Uri parent = newest.video.parent == null ? VideoDirectory.parentOf(newest.video.uri) : newest.video.parent;
-            if (parent != null) try {
-                final long deadline = android.os.SystemClock.uptimeMillis() + 1500L;
-                VideoDirectory.Child next = VideoDirectory.neighbors(host, parent, newest.video.uri,
-                        videoSettings.sort(),
-                        () -> Thread.currentThread().isInterrupted()
-                                || android.os.SystemClock.uptimeMillis() > deadline).next;
-                if (next != null && !Thread.currentThread().isInterrupted()) {
-                    VideoHistory videoHistory = new VideoHistory(host);
-                    VideoHistory.Entry saved = videoHistory.find(next.uri);
-                    long nextOpened = videoHistory.openedAt(next.uri);
-                    if ((saved == null || !saved.finished)
-                            && !HomeResumePins.isHidden(hidden, HomeResumePins.VIDEO, null, next.uri, nextOpened)) {
-                        Item episode = videoItem(new VideoHistory.Entry(next.uri, next.name, saved == null ? 0 : saved.position,
-                                saved == null ? 0 : saved.duration, false, parent));
-                        episode.opened = nextOpened;
-                        episode.nextEpisode = true;
-                        return episode;
-                    }
+    private Item seriesTarget(Item item, List<HomeResumePins.Hidden> hidden, long deadline, boolean fixed) {
+        if (android.os.SystemClock.uptimeMillis() >= deadline || parentKey(item) == null) return item;
+        boolean skip = homeOptions().getBoolean("skip", true);
+        List<Item> entries = new ArrayList<>();
+        java.util.function.BooleanSupplier cancelled = () -> Thread.currentThread().isInterrupted()
+                || android.os.SystemClock.uptimeMillis() >= deadline;
+        try {
+            if (item.video == null) {
+                if (Prefs.isTransientPath(item.path) || Prefs.isExcluded(item.path, item.kind)) return item;
+                List<File> files = Util.listSiblingBooks(item.path, item.kind, Util.sortModeForScope(item.kind),
+                        f -> !cancelled.getAsBoolean() && !Prefs.isExcluded(f.getAbsolutePath(), item.kind));
+                for (File file : files) {
+                    if (cancelled.getAsBoolean()) return item;
+                    entries.add(bookItem(item.kind, file.getAbsolutePath()));
                 }
-            } catch (java.io.IOException | RuntimeException ignored) { }
+            } else {
+                Uri parent = Uri.parse(parentKey(item));
+                List<VideoDirectory.Child> files = VideoDirectory.children(host, parent,
+                        new VideoFolderBlocks(host).entries(), cancelled);
+                files.removeIf(f -> f.folder);
+                int mode = videoSettings.sort();
+                files.sort((a,b) -> VideoDirectory.compareVideos(a.name,a.modified,a.bytes,b.name,b.modified,b.bytes,mode));
+                VideoHistory history = new VideoHistory(host);
+                java.util.Map<String,VideoHistory.Entry> recent = new java.util.HashMap<>();
+                for (VideoHistory.Entry e : history.entries()) recent.put(VideoHistory.fastKey(e.uri),e);
+                for (VideoDirectory.Child file : files) {
+                    if (cancelled.getAsBoolean()) return item;
+                    VideoHistory.Entry old = recent.get(VideoHistory.fastKey(file.uri));
+                    if (old == null) old = history.savedProgress(file.uri);
+                    Item entry = videoItem(new VideoHistory.Entry(file.uri, file.name, old == null ? 0 : old.position,
+                            old == null ? 0 : old.duration, old != null && old.finished, parent));
+                    entry.opened = history.openedAt(file.uri);
+                    entries.add(entry);
+                }
+            }
+        } catch (java.io.IOException | RuntimeException inaccessible) { return item; }
+        if (entries.isEmpty() || cancelled.getAsBoolean()) return item;
+        int current = -1, complete = 0;
+        for (int i = 0; i < entries.size(); i++) {
+            Item entry = entries.get(i);
+            if (entry.percent == 100) complete++;
+            if (item.video == null ? item.path.equals(entry.path) : VideoHistory.same(item.video.uri,entry.video.uri))
+                current = i;
         }
-        for (Item item : items) if (canResume(item)) return item;
-        for (Item item : items) if (!item.missing) return item;
-        return null;
+        Item target = item;
+        if (item.percent == 100 || item.missing) {
+            for (int i = current + 1; i < entries.size(); i++) {
+                Item entry = entries.get(i);
+                if (entry.percent == 100 && skip) continue;
+                if (HomeResumePins.isHidden(hidden, entry.kind, entry.path,
+                        entry.video == null ? null : entry.video.uri, entry.opened)) continue;
+                target = entry;
+                target.nextVolume = entry.video == null;
+                target.nextEpisode = entry.video != null;
+                break;
+            }
+        }
+        if (fixed) {
+            String key = "seen." + item.kind + "." + Prefs.keyOf(parentKey(item));
+            int old = homeOptions().getInt(key, entries.size());
+            if (!homeOptions().contains(key) || old != entries.size())
+                homeOptions().edit().putInt(key, entries.size()).apply();
+            target.seriesDetail = (complete == entries.size() ? "已全部完成" : "系列 " + complete + "/" + entries.size())
+                    + (old < entries.size() ? " · 新增 " + (entries.size()-old) : "") + " · ";
+        }
+        return target;
     }
+
+    private void homeSettings() {
+        android.content.SharedPreferences options = homeOptions();
+        String[] rows = {"接着看 · " + options.getInt("count",3) + " 条（固定优先）",
+                (options.getBoolean("fixed",false) ? "✓ " : "") + "只显示固定项",
+                (options.getBoolean("skip",true) ? "✓ " : "") + "系列跳过已完成的卷或集"};
+        AppDialogs.builder(host).setTitle("接着看设置").setItems(rows, (d,i) -> {
+            if (i == 0) AppDialogs.builder(host).setTitle("显示条数（保留全部固定项）")
+                    .setItems(new String[]{"1 条", "3 条", "5 条"}, (pick,n) -> {
+                        options.edit().putInt("count",1+2*n).apply(); refresh();
+                    }).show();
+            else {
+                String key = i == 1 ? "fixed" : "skip";
+                options.edit().putBoolean(key, !options.getBoolean(key, i==2)).apply();
+                refresh();
+            }
+        }).setNegativeButton("完成",null).show();
+    }
+
     private void compactRecent() { allRecent = true; format = -1; savedScroll = 0; render(); }
     private void search() {
         EditText input = new EditText(host); input.setSingleLine(true); input.setText(query);
@@ -551,9 +662,104 @@ final class WorkspaceView extends LinearLayout {
         final int y = savedScroll; savedScroll = 0; final ScrollView target = scroll;
         target.post(() -> { if (target == scroll) target.scrollTo(0, y); });
     }
+    private void searchFilters() {
+        String[] labels = {"进度 · " + STATUS[filterStatus], "文件大小 · " + SIZE[filterBytes],
+                onlyFavorites ? "显示全部收藏状态" : "只看收藏", "清除筛选"};
+        AppDialogs.builder(host).setTitle("筛选搜索结果").setItems(labels, (d,i) -> {
+            if (i < 2) {
+                AppDialogs.builder(host).setTitle(i == 0 ? "进度" : "文件大小")
+                        .setSingleChoiceItems(i == 0 ? STATUS : SIZE, i == 0 ? filterStatus : filterBytes, (pick, n) -> {
+                            if (i == 0) filterStatus = n; else filterBytes = n;
+                            pick.dismiss(); savedScroll = 0; render();
+                        }).setNegativeButton("取消", null).show();
+                return;
+            }
+            if (i == 2) onlyFavorites = !onlyFavorites;
+            else { filterStatus = filterBytes = 0; onlyFavorites = false; }
+            savedScroll = 0; render();
+        }).setNegativeButton("取消", null).show();
+    }
+
+    private void filterResults(List<Item> items, int status, int size, boolean starred) {
+        VideoHistory history = new VideoHistory(host);
+        java.util.Map<String,VideoHistory.Entry> progress = new java.util.HashMap<>();
+        if (status != 0) for (VideoHistory.Entry entry : history.entries())
+            progress.put(VideoHistory.fastKey(entry.uri), entry);
+        java.util.Set<String> favorites = new java.util.HashSet<>();
+        if (starred) for (VideoHistory.Entry entry : history.favorites())
+            favorites.add(LibraryInventory.videoKey(entry.uri));
+        items.removeIf(item -> {
+            if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
+            if (starred && !(item.video == null ? Prefs.isFav(item.kind, item.path)
+                    : favorites.contains(LibraryInventory.videoKey(item.video.uri)))) return true;
+            if (status != 0) {
+                int actual;
+                if (item.video != null) {
+                    VideoHistory.Entry entry = progress.get(VideoHistory.fastKey(item.video.uri));
+                    if (entry == null) entry = history.savedProgress(item.video.uri);
+                    actual = entry == null ? 1 : entry.finished ? 3 : entry.position > 0 ? 2 : 1;
+                } else if (item.kind == Prefs.SCOPE_NOVEL) {
+                    Prefs.NovelPosition pos = Prefs.getNovelPosition(item.path);
+                    actual = pos == null ? 1 : pos.finished ? 3 : 2;
+                } else {
+                    Prefs.Progress pos = Prefs.getProgress(item.path);
+                    actual = pos == null ? 1 : pos.finished() ? 3 : pos.started() ? 2 : 1;
+                }
+                if (actual != status) return true;
+            }
+            if (size == 0) return false;
+            if (item.bytes == -2) {
+                if (item.video != null) item.bytes = VideoFileInfo.size(host, item.video.uri);
+                else {
+                    File file = new File(item.path);
+                    item.bytes = file.isDirectory() ? ImageFolder.totalBytes(file) : file.isFile() ? file.length() : -1;
+                }
+            }
+            return ResourceSearch.sizeGroup(item.bytes) != size;
+        });
+    }
+
+    private void highlight(TextView label, String text) {
+        if (query.isEmpty()) return;
+        android.text.SpannableString value = new android.text.SpannableString(text);
+        for (String word : query.split("[\\s\\u3000]+")) {
+            if (word.isEmpty()) continue;
+            for (int i = 0; i <= text.length() - word.length(); i++) {
+                if (!text.regionMatches(true, i, word, 0, word.length())) continue;
+                value.setSpan(new android.text.style.ForegroundColorSpan(Palette.primary(host)), i,
+                        i + word.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+                i += word.length() - 1;
+            }
+        }
+        label.setText(value);
+    }
+
+    private String parentKey(Item item) {
+        if (item.video == null) return new File(item.path).getParent();
+        Uri parent = item.video.parent != null ? item.video.parent : VideoDirectory.parentOf(item.video.uri);
+        return parent == null ? null : parent.toString();
+    }
+
+    private void showParent(Item item) {
+        String parent = parentKey(item);
+        if (parent == null || lastSearch == null) { host.toast("没有可浏览的目录授权"); return; }
+        List<Item> siblings = new ArrayList<>();
+        for (Item candidate : lastSearch.rows)
+            if (parent.equals(parentKey(candidate))) siblings.add(candidate);
+        Collections.sort(siblings, (a,b) -> Util.naturalCompare(a.title, b.title));
+        List<String> names = new ArrayList<>();
+        for (Item child : siblings) names.add(child.title);
+        int index = siblings.indexOf(item);
+        android.app.AlertDialog dialog = AppDialogs.builder(host).setTitle(Uri.decode(parent))
+                .setSingleChoiceItems(names.toArray(new String[0]), index, (d,i) -> {
+                    d.dismiss(); open(siblings.get(i));
+                }).setNegativeButton("返回搜索", null).show();
+        dialog.getListView().setSelection(index);
+    }
+
     private void openGlobalSearch() {
         EditText input = new EditText(host); input.setSingleLine(true); input.setText(query);
-        input.setHint("搜索书名、漫画、小说或视频");
+        input.setHint("多个关键词用空格隔开，如 夏日 12");
         input.setTextColor(Palette.textMain(host)); input.setHintTextColor(Palette.textSub(host));
         input.setPadding(dp(20), dp(12), dp(20), dp(12)); input.setSelectAllOnFocus(true);
         AppDialogs.builder(host).setTitle("搜索全部书库").setView(input).setNegativeButton("取消", null)
@@ -830,7 +1036,7 @@ final class WorkspaceView extends LinearLayout {
     }
 
     private void homeShortcuts() {
-        titleRow("快捷入口", "", null);
+        titleRow("快捷入口", "接着看设置", this::homeSettings);
         shortcut(R.drawable.reader_star, "收藏", "查看四个板块的收藏与待定位文件", "favorites");
         shortcut(R.drawable.ic_settings_library, "已索引资源", "按板块查找已扫描的文件", "library");
         shortcut(R.drawable.ic_folder, "文件入口", "浏览目录或从系统选择器打开文件", "files");
@@ -894,6 +1100,14 @@ final class WorkspaceView extends LinearLayout {
         progress.setEllipsize(TextUtils.TruncateAt.END);
         progress.setPadding(0, dp(3), 0, 0);
         copy.addView(progress);
+        if (!query.isEmpty()) {
+            String path = item.path == null ? Uri.decode(item.video.uri.toString()) : item.path;
+            TextView location = Ui.text(host, path, 11.5f, Palette.textSub(host));
+            location.setMaxLines(2);
+            location.setEllipsize(TextUtils.TruncateAt.END);
+            highlight(location, path);
+            copy.addView(location);
+        }
         row.addView(copy, new LayoutParams(0, -2, 1));
         if (item.percent >= 0 && (item.video != null || Prefs.isShowProgress()))
             row.addView(Ui.text(host, item.percent + "%", 11.5f, Palette.textSub(host)));
@@ -915,7 +1129,7 @@ final class WorkspaceView extends LinearLayout {
     }
 
     private String resumeDetail(Item item) {
-        return item.missing ? "待定位 · " + item.resumeProgress : item.resumeProgress;
+        return item.seriesDetail + (item.missing ? "待定位 · " + item.resumeProgress : item.resumeProgress);
     }
 
     private void addResume(Item item, boolean growProgress) {
@@ -926,7 +1140,7 @@ final class WorkspaceView extends LinearLayout {
         int ink = Palette.textMain(host);
         LinearLayout copy = new LinearLayout(host); copy.setOrientation(VERTICAL);
         boolean restartVideo = item.video != null && (!videoSettings.resume() || item.video.finished || item.video.position == 0);
-        String kickerLabel = item.pinned ? "已固定" : item.nextEpisode ? "下一集"
+        String kickerLabel = item.pinned ? (item.originalPin != null && item.originalPin.series ? "固定系列" : "已固定") : item.nextVolume ? "下一卷" : item.nextEpisode ? "下一集"
                 : item.active && !restartVideo ? "继续上次" : "最近打开";
         LinearLayout kickerRow = new LinearLayout(host);
         kickerRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -952,7 +1166,7 @@ final class WorkspaceView extends LinearLayout {
             copy.addView(bar, new LayoutParams(-1, dp(5)));
             if (growProgress) bar.grow();
         }
-        String label = item.missing ? "重新定位 →" : item.video == null ? (item.active ? "继续阅读 →" : "打开 →")
+        String label = item.missing ? "重新定位 →" : item.video == null ? (item.nextVolume ? "阅读下一卷 →" : item.active ? "继续阅读 →" : "打开 →")
                 : item.nextEpisode ? "播放下一集 →" : restartVideo ? "从头播放 →" : "继续观看 →";
         TextView go = action(label, () -> open(item));
         int actionInk = Palette.onPrimary(host);
@@ -1029,7 +1243,7 @@ final class WorkspaceView extends LinearLayout {
         int coverWidth = item.video == null ? 38 : 64;
         row.addView(artwork(item, coverWidth), new LayoutParams(dp(coverWidth), dp(item.video == null ? 52 : 36)));
         LinearLayout copy = new LinearLayout(host); copy.setOrientation(VERTICAL); copy.setPadding(dp(12), 0, dp(8), 0);
-        TextView name = Ui.text(host, item.title, 14, Palette.textMain(host)); name.setTypeface(Typeface.DEFAULT_BOLD); name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END); copy.addView(name);
+        TextView name = Ui.text(host, item.title, 14, Palette.textMain(host)); highlight(name, item.title); name.setTypeface(Typeface.DEFAULT_BOLD); name.setSingleLine(true); name.setEllipsize(TextUtils.TruncateAt.END); copy.addView(name);
         TextView info = Ui.text(host, FORMATS[item.kind] + " · " + item.subtitle, 11.5f, Palette.textSub(host)); info.setSingleLine(true); info.setEllipsize(TextUtils.TruncateAt.END); info.setPadding(0, dp(6), 0, 0); copy.addView(info);
         row.addView(copy, new LayoutParams(0, -2, 1));
         if (item.percent >= 0 && (item.video != null || Prefs.isShowProgress()))
@@ -1058,19 +1272,27 @@ final class WorkspaceView extends LinearLayout {
         List<String> actions = new ArrayList<>();
         actions.add(favoriteAction);
         actions.add("打开对应书库");
+        int tempIndex = actions.size();
+        actions.add(ReadingSession.ACTION);
+        final int folderIndex = lastSearch == null ? -1 : actions.size();
+        if (folderIndex >= 0) actions.add("定位到所在目录");
         int finishedAction = -1;
         if (finished) {
             finishedAction = actions.size();
             actions.add(history != null ? "标为在看" : "标为在读");
         }
         boolean inHome = "home".equals(destination);
-        HomeResumePins.Pin pin = new HomeResumePins.Pin(item.kind, item.path, item.video);
+        HomeResumePins.Pin pin = item.originalPin != null ? item.originalPin
+                : new HomeResumePins.Pin(item.kind, item.path, item.video);
         boolean pinned = inHome && HomeResumePins.contains(resumePins.entries(), pin);
         int pinAction = -1;
         if (inHome) {
             pinAction = actions.size();
             actions.add(pinned ? "取消固定" : "固定到首页");
         }
+        int seriesIndex = inHome && parentKey(item) != null
+                && (item.video != null || !Prefs.isTransientPath(item.path)) ? actions.size() : -1;
+        if (seriesIndex >= 0) actions.add(pin.series ? "改为固定单个文件" : "固定同目录系列");
         int hideAction = -1;
         if (inHome && fromResume) {
             hideAction = actions.size();
@@ -1080,6 +1302,13 @@ final class WorkspaceView extends LinearLayout {
         actions.add(ShelfDeletion.ACTION);
         final int markActive = finishedAction, pinIndex = pinAction, hideIndex = hideAction;
         AppDialogs.builder(host).setTitle(item.title).setItems(actions.toArray(new String[0]), (d, which) -> {
+            if (which == tempIndex) {
+                if (item.video == null) ReadingSession.preview(host, item.path, item.kind == Prefs.SCOPE_NOVEL);
+                else host.startActivity(VideoActivity.playIntent(host, item.video.uri, item.video.parent)
+                        .putExtra(ReadingSession.EXTRA, true));
+                return;
+            }
+            if (which == folderIndex) { showParent(item); return; }
             if (which == deleteIndex) {
                 if (item.video != null) ShelfDeletion.confirmVideo(host, item.video.uri, false);
                 else ShelfDeletion.confirmBook(host, item.kind, item.path);
@@ -1088,13 +1317,30 @@ final class WorkspaceView extends LinearLayout {
             if (which == hideIndex) {
                 long openedAt = history != null ? history.openedAt(item.video.uri) : Prefs.getOpenTime(item.path);
                 if (pinned) resumePins.remove(pin, history);
-                resumePins.hide(pin, openedAt);
+                HomeResumePins.Pin visiblePin = new HomeResumePins.Pin(item.kind, item.path, item.video);
+                if (pin.same(visiblePin)) resumePins.hide(pin, openedAt);
+                else resumePins.hide(visiblePin, openedAt);
                 refresh();
                 host.showUndo("已从首页隐藏，其他位置记录保留", () -> {
                     resumePins.unhide(pin);
+                    resumePins.unhide(visiblePin);
                     if (pinned) resumePins.add(pin, history);
                     refresh();
                 });
+                return;
+            }
+            if (which == seriesIndex) {
+                if (!pin.series) for (HomeResumePins.Pin previous : resumePins.entries()) {
+                    if (!previous.series || previous.kind != pin.kind) continue;
+                    Item old = new Item(); old.path = previous.path; old.video = previous.video; old.kind = previous.kind;
+                    if (sameSeries(item, old)) { host.toast("同目录系列已固定"); return; }
+                }
+                if (!pinned && !resumePins.add(pin, history)) {
+                    host.toast("无法固定，请检查读取权限或取消一个固定项");
+                    return;
+                }
+                resumePins.setSeries(pin, !pin.series);
+                refresh();
                 return;
             }
             if (which == pinIndex) {
@@ -1102,7 +1348,7 @@ final class WorkspaceView extends LinearLayout {
                     resumePins.remove(pin, history);
                     host.toast("已取消固定");
                 } else if (resumePins.entries().size() >= HomeResumePins.LIMIT) {
-                    host.toast("首页最多固定 3 条，长按已有记录可取消固定");
+                    host.toast("首页最多固定 5 条，长按已有记录可取消固定");
                     return;
                 } else if (resumePins.add(pin, history)) {
                     host.toast("已固定到首页");
@@ -1115,6 +1361,8 @@ final class WorkspaceView extends LinearLayout {
             }
             if (which == 1) { openLibrary(item.kind); return; }
             if (which == markActive) {
+                if (history != null) JumpHistory.beforeMark(host, item.video.uri);
+                else JumpHistory.beforeMark(host, item.path);
                 if (history != null) history.clearCompletion(item.video.uri);
                 else Prefs.clearNovelCompletion(item.path);
                 host.toast(history != null ? "已标为在看" : "已标为在读");
@@ -1230,6 +1478,7 @@ final class WorkspaceView extends LinearLayout {
                 Item item = new Item();
                 item.kind = LibraryInventory.VIDEO;
                 item.title = file.name;
+                item.bytes = file.bytes;
                 item.video = new VideoHistory.Entry(uri, file.name, 0, 0, false, videos.parents.get(file.identity));
                 item.subtitle = "视频库";
                 item.percent = -1;

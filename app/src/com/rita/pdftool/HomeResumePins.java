@@ -14,7 +14,7 @@ import java.util.function.UnaryOperator;
 
 /** Ordered home shortcuts. Video pins share the history store so their playback updates are atomic. */
 final class HomeResumePins {
-    static final int LIMIT = 3;
+    static final int LIMIT = 5;
     static final int VIDEO = 3;
     private static final int HIDDEN_LIMIT = 200;
     private static final String KEY = "home_resume_pins";
@@ -29,8 +29,11 @@ final class HomeResumePins {
         final int kind;
         final String path;
         final VideoHistory.Entry video;
+        final boolean series;
 
-        Pin(int kind, String path, VideoHistory.Entry video) {
+        Pin(int kind, String path, VideoHistory.Entry video) { this(kind, path, video, false); }
+        Pin(int kind, String path, VideoHistory.Entry video, boolean series) {
+            this.series = series;
             this.kind = kind;
             this.path = path;
             this.video = video;
@@ -74,11 +77,11 @@ final class HomeResumePins {
                 if (kind == VIDEO) {
                     VideoHistory.Entry video = VideoHistory.Entry.fromJson(value);
                     if (video == null) continue;
-                    pin = new Pin(kind, null, video);
+                    pin = new Pin(kind, null, video, value.optBoolean("series"));
                 } else {
                     String path = value.optString("path");
                     if (kind < Prefs.SCOPE_PDF || kind > Prefs.SCOPE_NOVEL || !path.startsWith("/")) continue;
-                    pin = new Pin(kind, path, null);
+                    pin = new Pin(kind, path, null, value.optBoolean("series"));
                 }
                 if (!contains(pins, pin)) pins.add(pin);
             }
@@ -89,6 +92,12 @@ final class HomeResumePins {
     static boolean contains(List<Pin> pins, Pin target) {
         for (Pin pin : pins) if (pin.same(target)) return true;
         return false;
+    }
+
+    void setSeries(Pin target, boolean series) {
+        SharedPreferences.Editor editor = prefs.edit();
+        update(editor, pin -> pin.same(target) ? new Pin(pin.kind, pin.path, pin.video, series) : pin);
+        editor.apply();
     }
 
     boolean add(Pin pin, VideoHistory history) {
@@ -125,7 +134,7 @@ final class HomeResumePins {
 
     void updateVideo(SharedPreferences.Editor editor, Uri old, VideoHistory.Entry video) {
         update(editor, pin -> pin.video != null && (VideoHistory.same(pin.video.uri, old)
-                || VideoHistory.same(pin.video.uri, video.uri)) ? new Pin(VIDEO, null, video) : pin);
+                || VideoHistory.same(pin.video.uri, video.uri)) ? new Pin(VIDEO, null, video, pin.series) : pin);
     }
 
     List<Hidden> hiddenEntries() {
@@ -202,7 +211,7 @@ final class HomeResumePins {
 
     void moveBook(String oldPath, String path) {
         SharedPreferences.Editor editor = prefs.edit();
-        update(editor, pin -> pin.video == null && pin.path.equals(oldPath) ? new Pin(pin.kind, path, null) : pin);
+        update(editor, pin -> pin.video == null && pin.path.equals(oldPath) ? new Pin(pin.kind, path, null, pin.series) : pin);
         List<Hidden> hidden = hiddenEntries();
         boolean hiddenChanged = false;
         for (int i = 0; i < hidden.size(); i++) {
@@ -234,7 +243,7 @@ final class HomeResumePins {
         try {
             for (Pin pin : pins) {
                 JSONObject value = pin.video == null ? new JSONObject().put("path", pin.path) : pin.video.toJson();
-                saved.put(value.put("kind", pin.kind));
+                saved.put(value.put("kind", pin.kind).put("series", pin.series));
             }
         } catch (JSONException error) {
             throw new IllegalStateException("Unable to encode home pins", error);

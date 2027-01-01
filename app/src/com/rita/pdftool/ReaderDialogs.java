@@ -226,7 +226,8 @@ final class ReaderDialogs {
                         (d, which) -> {
                             boolean vertical = which == 0;
                             a.pdfView.setVertical(vertical);
-                            Prefs.setVerticalFor(a.path, vertical);
+                            if (a.folder != null && a.folder.enabled()) a.updateFolder();
+                            else Prefs.setVerticalFor(a.path, vertical);
                             a.refreshProgressUi();
                             d.dismiss();
                         }).setNegativeButton("取消", null).show();
@@ -260,14 +261,14 @@ final class ReaderDialogs {
         String[] items = comic
                 ? new String[]{
                         a.pdfView.isZoomed() ? "复位到 1 倍" : "缩放复位（当前 1 倍）",
-                        Prefs.isAutoCrop() ? "关闭自动裁白边" : "开启自动裁白边",
+                        a.pdfView.isAutoCrop() ? "关闭自动裁白边" : "开启自动裁白边",
                         Prefs.isNightInvert() ? "关闭夜间反色" : "开启夜间反色",
                         Prefs.isComicAnimAutoPlay() ? "关闭动图自动播放" : "开启动图自动播放",
                         Prefs.isComicTapZoom() ? "关闭单击图片放大查看" : "开启单击图片放大查看"
                 }
                 : new String[]{
                         a.pdfView.isZoomed() ? "复位到 1 倍" : "缩放复位（当前 1 倍）",
-                        Prefs.isAutoCrop() ? "关闭自动裁白边" : "开启自动裁白边",
+                        a.pdfView.isAutoCrop() ? "关闭自动裁白边" : "开启自动裁白边",
                         Prefs.isNightInvert() ? "关闭夜间反色" : "开启夜间反色"
                 };
         AppDialogs.builder(a).setTitle("显示设置")
@@ -276,9 +277,10 @@ final class ReaderDialogs {
                         a.pdfView.resetZoom();
                         a.toast("已复位到 1 倍");
                     } else if (which == 1) {
-                        boolean crop = !Prefs.isAutoCrop();
-                        Prefs.setAutoCrop(crop);
+                        boolean crop = !a.pdfView.isAutoCrop();
                         a.pdfView.setAutoCrop(crop);
+                        if (a.folder != null && a.folder.enabled()) a.updateFolder();
+                        else Prefs.setAutoCrop(crop);
                         a.toast(crop ? "已开启自动裁白边（重新渲染后生效）" : "已关闭自动裁白边");
                     } else if (which == 2) {
                         boolean invert = !Prefs.isNightInvert();
@@ -303,6 +305,7 @@ final class ReaderDialogs {
         boolean comic = a.isComicDocument();
         java.util.List<String> items = new java.util.ArrayList<>();
         java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        a.addSessionActions(items, actions);
         items.add("文件信息");
         actions.add(() -> showInfo(a));
         if (comic) {
@@ -320,9 +323,10 @@ final class ReaderDialogs {
         items.add(a.pdfView.isRtlPage() ? "翻页方向：从右往左" : "翻页方向：从左往右");
         actions.add(() -> {
             boolean rtl = !a.pdfView.isRtlPage();
-            if (comic) Prefs.setComicRtlFor(a.path, rtl);
-            else Prefs.setRtlPage(rtl);
             a.pdfView.setRtlPage(rtl);
+            if (a.folder != null && a.folder.enabled()) a.updateFolder();
+            else if (comic) Prefs.setComicRtlFor(a.path, rtl);
+            else Prefs.setRtlPage(rtl);
             a.toast(rtl ? "翻页方向：从右往左" : "翻页方向：从左往右");
         });
         items.add(Prefs.isAutoNext() ? "关闭读完自动接下一卷" : "开启读完自动接下一卷");

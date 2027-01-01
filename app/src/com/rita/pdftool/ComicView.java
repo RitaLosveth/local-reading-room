@@ -468,10 +468,13 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         if (book.isDirectory()) {
             items.add("从书架隐藏（不删原图）");
         }
+        items.add(ReadingSession.ACTION);
         items.add(book.isDirectory() ? "删除本地原图…" : ShelfDeletion.ACTION);
         AppDialogs.builder(ctx).setTitle(book.getName())
                 .setItems(items.toArray(new String[0]), (d, w) -> {
                     String chosen = items.get(w);
+                    if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, path);
+                    if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, path, false); return; }
                     if (favorite.equals(chosen)) toggleFav(path);
                     else if ("标为已读".equals(chosen)) {
                         Prefs.markPdfsFinished(Collections.singletonList(book));

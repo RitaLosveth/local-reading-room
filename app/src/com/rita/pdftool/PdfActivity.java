@@ -228,6 +228,7 @@ public class PdfActivity extends BaseActivity
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        sessionMode = new ReadingSession(this, b);
         Debug.init(this);
         if (Debug.ON) Debug.log("PdfActivity onCreate");
         setContentView(R.layout.activity_pdf);
@@ -303,12 +304,18 @@ public class PdfActivity extends BaseActivity
             }
 
             @Override
+            public void onZoomChanged(float zoom) {
+                if (progressWritable && folder != null && folder.enabled() && !sessionMode.temporary)
+                    updateFolder();
+            }
+
+            @Override
             public void onLoaded(int total) {
                 // 🔴 新文档的页数已经就绪 → 从这一刻起 position 才有意义
                 // （与 openResolved 里那句 progressWritable = false 配对）。
                 // The engine can recognize comics by file header even when the provider says PDF.
                 comicDocument = pdfView.isComicEngine();
-                pdfView.setRtlPage(comicDocument ? Prefs.getComicRtlFor(path) : Prefs.isRtlPage());
+                pdfView.setRtlPage(folder.rtl(comicDocument ? Prefs.getComicRtlFor(path) : Prefs.isRtlPage()));
                 progressWritable = true;
                 if (Debug.ON) Debug.log("onLoaded: total=" + total
                         + " ready=" + pdfView.isPositionReady()
@@ -317,17 +324,10 @@ public class PdfActivity extends BaseActivity
                 // 解析完成：收起加载层（1.14.10 / H2）。必须在这里收，
                 // 不能用 open() 返回时机——open 现在是异步的，返回时还没解析完。
                 hideLoading();
-                titleView.setText(Util.displayName(path));
+                titleView.setText(sessionMode.label(Util.displayName(path)));
                 loadReaderChapters(total);
                 favorite.bind(path, isComicDocument() ? Prefs.FAV_SCOPE_COMIC : Prefs.FAV_SCOPE_PDF);
-                if (!isOurCacheCopy(path)) {
-                    if (isComicDocument()) ComicView.pushRecent(path);
-                    else HomeView.pushRecent(path);
-                }
-                // 1.22.0：打开成功即标记已读，消除「新」角标。
-                // 与翻页无关：点开没翻页直接退出的书也读过了。
-                // PDF 与漫画共用本阅读器，这里是唯一的消除钩子。
-                Prefs.markRead(path);
+                if (!sessionMode.temporary) recordOpened();
                 if (isFinishing() || isDestroyed()) return;
 
                 // 单页文档隐藏翻页控件。
@@ -652,6 +652,8 @@ public class PdfActivity extends BaseActivity
     /** 位置恢复 + 真正 open（主线程） */
     void openResolved(String p) {
         jumpReturn = null;
+        beforeDrag = null;
+        jumps.dismiss();
         if (Build.VERSION.SDK_INT >= 26) {
             setRequestedOrientation(ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED);
         }
@@ -803,7 +805,49 @@ public class PdfActivity extends BaseActivity
      * <p>换书（自动接下一卷）时必须在改 `path` 之前调 —— 否则时长会记到新书上。
      * onPause 里也调它，两处共用一个出口，不会重复记（结算完 readStartMs 归零）。
      */
+    private void recordOpened() {
+        if (!isOurCacheCopy(path)) {
+            if (isComicDocument()) ComicView.pushRecent(path);
+            else HomeView.pushRecent(path);
+        }
+        Prefs.markRead(path);
+    }
+
+    ReaderFolder folder;
+    void updateFolder() {
+        if (folder != null && folder.enabled() && !sessionMode.temporary)
+            folder.save(pdfView.isVertical(), pdfView.isRtlPage(), pdfView.isAutoCrop(), pdfView.scale);
+    }
+
+    void addSessionActions(java.util.List<String> labels, java.util.List<Runnable> actions) {
+        if (!progressWritable || path == null || !pdfView.isPositionReady()) return;
+        if (!sessionMode.temporary) jumps.menu(labels, actions, path, false, this::restoreJump);
+        if (!sessionMode.temporary && folder != null && folder.available) {
+            labels.add(folder.enabled() ? "取消本目录阅读偏好" : "本目录记住阅读方式、方向、裁边与缩放");
+            actions.add(() -> {
+                if (folder.enabled()) {
+                    folder.clear();
+                    pdfView.resetZoom();
+                    applyPerDocumentPrefs(path);
+                    toast("已恢复单书和全局设置");
+                } else {
+                    folder.save(pdfView.isVertical(), pdfView.isRtlPage(), pdfView.isAutoCrop(), pdfView.scale);
+                    toast("已启用本目录阅读偏好");
+                }
+            });
+        }
+        sessionMode.menu(labels, actions, () -> {
+            recordOpened();
+            readStartMs = System.currentTimeMillis();
+            lastSavedPage = -1;
+            savePosition();
+            titleView.setText(Util.displayName(path));
+            toast("已开始正常记录");
+        });
+    }
+
     private void settleReadSeconds() {
+        if (sessionMode.temporary) { readStartMs = System.currentTimeMillis(); return; }
         if (readStartMs <= 0 || path == null) {
             readStartMs = System.currentTimeMillis();
             return;
@@ -828,9 +872,12 @@ public class PdfActivity extends BaseActivity
      * 用户为它做的第一次改动会被记下来，下次打开直接生效。
      */
     private void applyPerDocumentPrefs(String p) {
-        pdfView.setRtlPage(isComicDocument() ? Prefs.getComicRtlFor(p) : Prefs.isRtlPage());
+        folder = new ReaderFolder(this, p, isComicDocument() ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
+        pdfView.initialZoom = folder.scale();
+        pdfView.setAutoCrop(folder.crop(Prefs.isAutoCrop()));
+        pdfView.setRtlPage(folder.rtl(isComicDocument() ? Prefs.getComicRtlFor(p) : Prefs.isRtlPage()));
         Boolean vert = Prefs.getVerticalFor(p);
-        boolean target = vert != null ? vert : Prefs.isVertical();
+        boolean target = folder.vertical(vert != null ? vert : Prefs.isVertical());
         if (pdfView.isVertical() != target) {
             pdfView.setVertical(target);
             refreshProgressUi();      // 两模式的「位置」算法不同，必须重刷底栏
@@ -868,6 +915,7 @@ public class PdfActivity extends BaseActivity
      * 只记页码的话退出再进会丢掉最多 5 屏内容。
      */
     void savePosition() {
+        if (sessionMode.temporary) return;
         if (pdfView == null || path == null) return;
         int total = pdfView.getPageCount();
         if (total <= 0) return;
@@ -1022,6 +1070,7 @@ public class PdfActivity extends BaseActivity
             }
             @Override public void onStartTrackingTouch(android.widget.SeekBar s) {
                 lastDragPage = -1;
+                beforeDrag = currentAnchor();
                 draggingProgress = true;
                 // 摸到进度条就别自动收起了——否则拖到一半工具栏消失，
                 // 手指一松连自己在拖什么都看不见（真机实测踩到）
@@ -1044,6 +1093,11 @@ public class PdfActivity extends BaseActivity
                 // 关键：松手立刻渲当前页，不等 onDraw 慢慢触发。
                 // 「拖完黑屏要等一会」就是这里修的。
                 pdfView.endSuppressRender();
+                JumpPoint after = currentAnchor();
+                if (beforeDrag != null && after != null && (beforeDrag.index != after.index
+                        || Math.abs(beforeDrag.fraction - after.fraction) > .02f || beforeDrag.done != after.done))
+                    jumps.remember(path, false, beforeDrag, PdfActivity.this::restoreJump);
+                beforeDrag = null;
                 if (Debug.ON) Debug.log("progressBar: 拖动结束");
             }
         });
@@ -1800,7 +1854,10 @@ public class PdfActivity extends BaseActivity
         pdfView.setAutoReading(false);
         float[] before = pdfView.getPosition();
         boolean moved = (int) before[0] != page || before[1] > 0.001f;
-        if (moved) jumpReturn = before;
+        if (moved) {
+            jumpReturn = before;
+            jumps.remember(path, false, currentAnchor(), null);
+        }
         pdfView.goPage(page);
         refreshProgressUi();
         if (moved) showFloatPill("已跳至第 " + (page + 1) + " 页", "返回跳转前", this::returnFromJump, 5000);
@@ -1816,6 +1873,7 @@ public class PdfActivity extends BaseActivity
         pdfView.setAutoReading(false);
         pdfView.goPosition((int) previous[0], previous[1]);
         refreshProgressUi();
+        savePosition();
     }
 
     void searchPdfText() {
@@ -1986,6 +2044,7 @@ public class PdfActivity extends BaseActivity
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
+        sessionMode.save(out);
         super.onSaveInstanceState(out);
         chromeLock.save(out);
         if (path != null) out.putString(STATE_PATH, path);
@@ -2020,4 +2079,21 @@ public class PdfActivity extends BaseActivity
         }
         super.onDestroy();
     }
+    private final JumpHistory jumps = new JumpHistory(this);
+    private JumpPoint beforeDrag;
+    private JumpPoint currentAnchor() {
+        if (!progressWritable || sessionMode.temporary || !pdfView.isPositionReady()) return null;
+        float[] pos = pdfView.getPosition();
+        boolean end = pdfView.isAtEnd();
+        return new JumpPoint(end ? pdfView.getPageCount()-1 : (int) pos[0], end ? 1f : pos[1], end);
+    }
+    private void restoreJump(JumpPoint p) {
+        if (!progressWritable || !pdfView.isPositionReady() || p.index >= pdfView.getPageCount()) return;
+        pdfView.setAutoReading(false);
+        pdfView.goPosition(p.index, p.fraction);
+        lastSavedPage = -1;
+        refreshProgressUi();
+        savePosition();
+    }
+    private ReadingSession sessionMode;
 }

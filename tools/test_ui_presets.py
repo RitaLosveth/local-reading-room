@@ -66,6 +66,18 @@ class PresetUiContracts(unittest.TestCase):
                                   r'VideoThumbnails\.bind\(image, item\.video\.uri, 0, videoSettings\.thumbnails\(\)\)')
         self.assertIn('else if (item.path != null', artwork)
         self.assertIn('ThumbLoader.load(item.path,', artwork)
+    def test_preview_guards_history_writers(self):
+        for name in ('PdfActivity', 'NovelActivity'):
+            source = self.read(name)
+            self.assertIn('if (sessionMode.temporary) return;', self.method(source, 'void savePosition'))
+            self.assertIn('if (!sessionMode.temporary) recordOpened(', source)
+            self.assertIn('sessionMode.save(out)', source)
+        video = self.read('VideoActivity')
+        self.assertIn('!sessionMode.temporary && retainHistory', self.method(video, 'void store'))
+        self.assertIn('putExtra(ReadingSession.EXTRA, sessionMode.temporary)', video)
+        for page in ('HomeView', 'ComicView', 'FolderBrowser', 'NovelView', 'VideoShelf', 'WorkspaceView'):
+            self.assertIn('ReadingSession.ACTION', self.read(page))
+
     def test_home_video_action_respects_resume_setting(self):
         source = self.read('WorkspaceView')
         resume = self.method(source[source.index('private void addResume'):], 'addResume')

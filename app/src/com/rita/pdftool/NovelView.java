@@ -941,10 +941,13 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         if (done) actions.add("标为在读");
         if (position != null) actions.add("重置为未读");
         actions.add("文件信息");
+        actions.add(ReadingSession.ACTION);
         actions.add(ShelfDeletion.ACTION);
         AppDialogs.builder(ctx).setTitle(stripExtName(book.getName()))
                 .setItems(actions.toArray(new String[0]), (d, w) -> {
                     String chosen = actions.get(w);
+                    if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, path);
+                    if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, path, true); return; }
                     if ("文件信息".equals(chosen)) { ShelfText.fileDetails(ctx, book); return; }
                     if (ShelfDeletion.ACTION.equals(chosen)) {
                         ShelfDeletion.confirmBook((MainActivity) ctx, Prefs.SCOPE_NOVEL, path);
