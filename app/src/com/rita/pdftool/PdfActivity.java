@@ -847,7 +847,7 @@ public class PdfActivity extends BaseActivity
     }
 
     private void settleReadSeconds() {
-        if (sessionMode.temporary) { readStartMs = System.currentTimeMillis(); return; }
+        if (sessionMode.temporary || !ReadingStats.enabled(this)) { readStartMs = System.currentTimeMillis(); return; }
         if (readStartMs <= 0 || path == null) {
             readStartMs = System.currentTimeMillis();
             return;
@@ -860,7 +860,9 @@ public class PdfActivity extends BaseActivity
             // ⚠️ 1.13.2 修：这里原来调 addTodaySeconds，用的是**结算那一刻**的日期。
             // 23:50 开始看、00:10 退出，整段 20 分钟会全记到第二天，前一天是 0。
             // addReadingSpan 按「这段阅读**开始**的那一天」入账，跨零点不再串天。
-            Prefs.addReadingSpan(readStartMs, sec);
+            Prefs.Progress saved = Prefs.getProgress(path);
+            ReadingStats.record(this, isComicDocument() ? 1 : 0, path, Util.displayName(path),
+                    readStartMs, sec, saved != null && saved.finished());
         }
         readStartMs = System.currentTimeMillis();
     }
@@ -1720,7 +1722,7 @@ public class PdfActivity extends BaseActivity
     // Capture the previous order before onLoaded writes the new last-open timestamp.
     private void prepareReadOrder(String p, int request) {
         String dir = new File(p).getParent();
-        if (dir == null || isOurCacheCopy(p) || comicDocument || Prefs.getSortMode() != Prefs.SORT_READ) {
+        if (dir == null || isOurCacheCopy(p) || comicDocument || FolderTools.bookOrder(p, Prefs.SCOPE_PDF) != Prefs.SORT_READ) {
             readOrderDir = readOrderKey = null;
             readOrderSnapshot = null;
             openPreparedDocument(p);
@@ -1756,12 +1758,12 @@ public class PdfActivity extends BaseActivity
 
     private static File adjacentVolume(String opened, boolean forward, boolean comic,
                                        java.util.List<String> snapshot) {
-        if (!comic && Prefs.getSortMode() == Prefs.SORT_READ && snapshot != null && !snapshot.isEmpty()) {
+        if (!comic && FolderTools.bookOrder(opened, Prefs.SCOPE_PDF) == Prefs.SORT_READ && snapshot != null && !snapshot.isEmpty()) {
             File candidate = Util.siblingFromSnapshot(snapshot, opened, forward,
                     file -> !Prefs.isExcluded(file.getAbsolutePath(), Prefs.SCOPE_PDF));
             if (candidate != null || snapshot.contains(new File(opened).getAbsolutePath())) return candidate;
         }
-        return Util.siblingBook(opened, forward, comic ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
+        return FolderTools.adjacent(opened, forward, comic ? Prefs.SCOPE_COMIC : Prefs.SCOPE_PDF);
     }
 
     private void openNextVolume() { requestVolume(true, false); }

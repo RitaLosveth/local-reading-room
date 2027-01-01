@@ -346,6 +346,7 @@ final class WorkspaceView extends LinearLayout {
             case "library": header("已索引资源", "书库、收藏和打开记录", () -> route("home")); break;
             default: header(host.getString(R.string.app_name), allRecent ? "最近打开" : "接着看 · 首页", null);
         }
+        if ("favorites".equals(destination)) add(action("我的收藏夹 · 稍后阅读", () -> new CollectionsPanel(host).showAll()), 10);
         if ("files".equals(destination)) {
             libraryModes(motion == SelectionMotion.MODE);
             categories(false, null);
@@ -428,22 +429,46 @@ final class WorkspaceView extends LinearLayout {
                 if (globalQuery && partial) add(Ui.text(host, "部分结果 · 请核对扫描权限、目录可用性或扫描上限",
                         13, Palette.textSub(host)), 10);
                 if (showResume) {
-                    if (!resume.isEmpty()) showResumeGroup(resume, true);
-                    else if (homeOptions().getBoolean("fixed", false)) {
-                        titleRow("接着看", "显示设置", this::homeSettings);
-                        addEmpty("还没有固定内容", "在最近记录中长按文件，可固定单个文件或整个系列。", false);
+                    for (String block : homeOrder()) {
+                        if (homeOptions().getBoolean("hide." + block, false)) continue;
+                        switch (block) {
+                            case "接着看":
+                                if (!resume.isEmpty()) showResumeGroup(resume, true);
+                                else if (homeOptions().getBoolean("fixed", false)) {
+                                    titleRow("接着看", "显示设置", this::homeSettings);
+                                    addEmpty("还没有固定内容", "在最近记录中长按文件，可固定单个文件或整个系列。", false);
+                                }
+                                else if (!items.isEmpty()) {
+                                    titleRow("接着看", "打开文件", () -> host.chooseLocalFile());
+                                    addEmpty("首页已隐藏当前记录", "其他位置的记录仍完整保留，重新打开后会再次出现在这里。", false);
+                                } else {
+                                    titleRow("接着看", "打开文件", () -> host.chooseLocalFile());
+                                    addEmpty("还没有打开记录", "打开本地文件，阅读或观看进度会出现在这里。", false);
+                                }
+                                break;
+                            case "四个板块":
+                                titleRow("四个板块", "", null);
+                                categories(true, plateHints);
+                                if (refreshVideoCount) refreshVideoPlateCount(token, videoActive, videoRecent);
+                                break;
+                            case "最近新增":
+                                add(action("最近新增 · 按目录查看", () -> new LibraryArrivals(host).show()), 10);
+                                break;
+                            case "我的收藏夹":
+                                add(action("我的收藏夹 · 稍后阅读", () -> new CollectionsPanel(host).showAll()), 10);
+                                break;
+                            case "最近打开":
+                                add(action("查看全部最近记录（" + items.size() + "）", this::compactRecent), 12);
+                                break;
+                            case "阅读统计":
+                                add(action("今日 " + Prefs.formatDuration(ReadingStats.today(host)) + " · 阅读统计",
+                                        () -> ReadingStats.show(host)), 12);
+                                break;
+                            case "快捷入口": homeShortcuts(); break;
+                            case "常用目录": FolderTools.shortcut(host, this::addShortcut); break;
+                        }
                     }
-                    else if (!items.isEmpty()) {
-                        titleRow("接着看", "打开文件", () -> host.chooseLocalFile());
-                        addEmpty("首页已隐藏当前记录", "其他位置的记录仍完整保留，重新打开后会再次出现在这里。", false);
-                    } else {
-                        titleRow("接着看", "打开文件", () -> host.chooseLocalFile());
-                        addEmpty("还没有打开记录", "打开本地文件，阅读或观看进度会出现在这里。", false);
-                    }
-                    titleRow("四个板块", "", null);
-                    categories(true, plateHints);
-                    if (refreshVideoCount) refreshVideoPlateCount(token, videoActive, videoRecent);
-                    homeShortcuts();
+                    add(action("自定义首页", this::editHome), 14);
                 }
                 if (!resume.isEmpty()) items.removeIf(item -> containsResume(resume, item));
                 boolean indexedResources = "library".equals(route);
@@ -458,7 +483,6 @@ final class WorkspaceView extends LinearLayout {
                 if (items.isEmpty() && (!"home".equals(route) || !searchQuery.isEmpty()))
                     addEmpty(searchQuery.isEmpty() ? "这里还没有记录" : "没有匹配的资源", searchQuery.isEmpty()
                             ? "在分类书库扫描或打开本地文件；收藏与记录在四套预设中共用。" : "换个名称或路径关键词，也可以清空搜索。", false);
-                if (homeOverview && !items.isEmpty()) add(action("查看全部最近记录", this::compactRecent), 12);
                 restoreScroll();
                 if (homeOverview) PageMotion.stagger(stack, 0);
                 if ("home".equals(route)) reportHomeReady(token);
@@ -563,7 +587,7 @@ final class WorkspaceView extends LinearLayout {
         try {
             if (item.video == null) {
                 if (Prefs.isTransientPath(item.path) || Prefs.isExcluded(item.path, item.kind)) return item;
-                List<File> files = Util.listSiblingBooks(item.path, item.kind, Util.sortModeForScope(item.kind),
+                List<File> files = Util.listSiblingBooks(item.path, item.kind, FolderTools.order(host,item.kind,parentKey(item),Util.sortModeForScope(item.kind)),
                         f -> !cancelled.getAsBoolean() && !Prefs.isExcluded(f.getAbsolutePath(), item.kind));
                 for (File file : files) {
                     if (cancelled.getAsBoolean()) return item;
@@ -574,7 +598,7 @@ final class WorkspaceView extends LinearLayout {
                 List<VideoDirectory.Child> files = VideoDirectory.children(host, parent,
                         new VideoFolderBlocks(host).entries(), cancelled);
                 files.removeIf(f -> f.folder);
-                int mode = videoSettings.sort();
+                int mode = FolderTools.order(host,3,parent.toString(),videoSettings.sort());
                 files.sort((a,b) -> VideoDirectory.compareVideos(a.name,a.modified,a.bytes,b.name,b.modified,b.bytes,mode));
                 VideoHistory history = new VideoHistory(host);
                 java.util.Map<String,VideoHistory.Entry> recent = new java.util.HashMap<>();
@@ -620,6 +644,46 @@ final class WorkspaceView extends LinearLayout {
                     + (old < entries.size() ? " · 新增 " + (entries.size()-old) : "") + " · ";
         }
         return target;
+    }
+
+    private void addShortcut(String name, Runnable open) { add(action(name, open), 10); }
+
+    private List<String> homeOrder() {
+        List<String> all = java.util.Arrays.asList("接着看", "四个板块", "最近新增", "我的收藏夹", "快捷入口", "常用目录", "最近打开", "阅读统计");
+        List<String> order = new ArrayList<>();
+        for (String name : homeOptions().getString("order","").split(",")) {
+            if (all.contains(name) && !order.contains(name)) order.add(name);
+        }
+        for (String name : all) if (!order.contains(name)) order.add(name);
+        return order;
+    }
+
+    private void editHome() {
+        List<String> blocks = homeOrder();
+        List<String> labels = new ArrayList<>();
+        for (String name : blocks) labels.add((homeOptions().getBoolean("hide." + name,false) ? "已隐藏 · " : "✓  ") + name);
+        labels.add("接着看条数与跳过设置");
+        AppDialogs.builder(host).setTitle("自定义首页 · 点击模块调整")
+                .setItems(labels.toArray(new String[0]), (d,i) -> {
+                    if (i == blocks.size()) { homeSettings(); return; }
+                    String name = blocks.get(i);
+                    String key = "hide." + name;
+                    boolean hidden = homeOptions().getBoolean(key,false);
+                    AppDialogs.builder(host).setTitle(name)
+                            .setItems(new String[]{hidden ? "显示" : "隐藏","移到顶部","上移","下移"}, (x,y) -> {
+                                if (y == 0) homeOptions().edit().putBoolean(key,!hidden).apply();
+                                else {
+                                    blocks.remove(i);
+                                    blocks.add(y == 1 ? 0 : y == 2 ? Math.max(i-1,0) : Math.min(i+1,blocks.size()),name);
+                                    homeOptions().edit().putString("order", TextUtils.join(",",blocks)).apply();
+                                }
+                                render(); editHome();
+                            }).setNegativeButton("返回",(x,y) -> editHome()).show();
+                }).setNeutralButton("恢复布局",(d,i) -> {
+                    android.content.SharedPreferences.Editor editor = homeOptions().edit().remove("order");
+                    for (String name : blocks) editor.remove("hide."+name);
+                    editor.apply(); render();
+                }).setNegativeButton("完成",null).show();
     }
 
     private void homeSettings() {
@@ -1272,6 +1336,8 @@ final class WorkspaceView extends LinearLayout {
         List<String> actions = new ArrayList<>();
         actions.add(favoriteAction);
         actions.add("打开对应书库");
+        int collectionIndex = actions.size();
+        actions.add(CollectionsPanel.ACTION);
         int tempIndex = actions.size();
         actions.add(ReadingSession.ACTION);
         final int folderIndex = lastSearch == null ? -1 : actions.size();
@@ -1302,6 +1368,10 @@ final class WorkspaceView extends LinearLayout {
         actions.add(ShelfDeletion.ACTION);
         final int markActive = finishedAction, pinIndex = pinAction, hideIndex = hideAction;
         AppDialogs.builder(host).setTitle(item.title).setItems(actions.toArray(new String[0]), (d, which) -> {
+            if (which == collectionIndex) {
+                CollectionsPanel.add(host, item.kind, item.video == null ? item.path : item.video.uri.toString());
+                return;
+            }
             if (which == tempIndex) {
                 if (item.video == null) ReadingSession.preview(host, item.path, item.kind == Prefs.SCOPE_NOVEL);
                 else host.startActivity(VideoActivity.playIntent(host, item.video.uri, item.video.parent)

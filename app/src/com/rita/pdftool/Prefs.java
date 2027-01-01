@@ -783,7 +783,7 @@ public class Prefs {
         sp.edit().putBoolean((all ? "comic_grid_all" : "comic_grid_recent"), v).apply();
     }
     public static int getComicCols(boolean all) {
-        return Math.max(2, Math.min(3,
+        return Math.max(2, Math.min(6,
                 sp.getInt((all ? "comic_cols_all" : "comic_cols_recent"), sp.getInt("comic_cols", all ? 2 : 3))));
     }
     /** 漫画页排序：0 名称 / 1 大小 / 2 时间（与 ComicView.SORT_* 一致） */
@@ -799,7 +799,7 @@ public class Prefs {
     }
 
     public static void setComicCols(boolean all, int v) {
-        sp.edit().putInt((all ? "comic_cols_all" : "comic_cols_recent"), Math.max(2, Math.min(3, v))).apply();
+        sp.edit().putInt((all ? "comic_cols_all" : "comic_cols_recent"), Math.max(2, Math.min(6, v))).apply();
     }
 
     // ---------- 小说页独立数据（1.23.0） ----------
@@ -1368,7 +1368,7 @@ public class Prefs {
         SharedPreferences.Editor e = sp.edit().remove("recent").remove("comic_recent").remove("novel_recent");
         for (String k : sp.getAll().keySet()) {
             if (k.startsWith(PATH_PREFIX) || k.startsWith("pg2_") || k.startsWith("pg_")
-                    || k.startsWith("ot_") || k.startsWith("rt_")
+                    || k.startsWith("ot_") || k.startsWith("rt_") || k.startsWith("ds_")
                     || (k.startsWith(K_VERT) || k.startsWith(K_COMIC_RTL)) || k.startsWith(K_BRIGHT)
                     || k.startsWith(K_NOVEL_CH) || k.startsWith(K_NOVEL_BOOK)
                     || k.startsWith("read_")) {
@@ -2202,9 +2202,9 @@ public class Prefs {
     //   SharedPreferences 每次读写都是整份 XML，宁可多几个小键。
 
     /** 每日记录保留天数（超过就丢，够「最近一周」和「累计」用） */
-    static final int KEEP_DAYS = 60;
+    static final int KEEP_DAYS = 366;
 
-    private static String dayKey(long atMs) {
+    static String dayKey(long atMs) {
         java.util.Calendar c = java.util.Calendar.getInstance();
         c.setTimeInMillis(atMs);
         return String.format(java.util.Locale.US, "%04d-%02d-%02d",

@@ -113,9 +113,11 @@ public class FolderBrowser extends FrameLayout {
         });
         addSelectionAction("收藏", false, () -> {
             if (selected.isEmpty()) { toast("还没有选中 PDF"); return; }
-            int n = Prefs.updateFavorites(Prefs.FAV_SCOPE_PDF, selected, true);
-            exitSelection();
-            toast("已加入收藏 " + n + " 项");
+            AppDialogs.builder(ctx).setTitle("收藏所选 PDF").setItems(new String[]{"加入收藏", CollectionsPanel.ACTION},(d,i) -> {
+                if (i == 1) CollectionsPanel.addFiles(ctx, 0, selected);
+                else toast("已加入收藏 " + Prefs.updateFavorites(Prefs.FAV_SCOPE_PDF, selected, true) + " 项");
+                exitSelection();
+            }).show();
         });
         addSelectionAction("删除", true, this::confirmDelete);
         addSelectionAction("取消", false, this::exitSelection);
@@ -341,7 +343,8 @@ public class FolderBrowser extends FrameLayout {
             liftLoose(folders, new File(cur.path), directFiles);
             if (folders.isEmpty() && directFiles.isEmpty()) directFiles.addAll(cur.files);
         }
-        Util.sortFiles(directFiles, Prefs.getSortMode());
+        FolderTools.pinFirst(ctx,0,folders);
+        Util.sortFiles(directFiles, FolderTools.order(ctx,0,cur==null ? null : cur.path,Prefs.getSortMode()));
 
         int totalBooks = directFiles.size();
         for (PdfGrouping.Group folder : folders) totalBooks += folder.files.size();
@@ -573,6 +576,7 @@ public class FolderBrowser extends FrameLayout {
         view.setClipToPadding(false);
         view.setSelector(new android.graphics.drawable.ColorDrawable(0));
         view.setBackgroundColor(Palette.canvasBg(ctx));
+        ShelfStyle.setup(view,0,"folder",null);
         ThumbLoader.attachScrollPause(view);
         return view;
     }
@@ -580,7 +584,7 @@ public class FolderBrowser extends FrameLayout {
     /** 长按文件夹条目：可把它加进「排除目录」，扫描时整棵跳过 */
     private void showFolderMenu(final PdfGrouping.Group g) {
         final boolean excluded = Prefs.isExcluded(g.path, Prefs.SCOPE_PDF);
-        String[] items = {excluded ? "取消排除此目录" : "扫描时排除此目录"};
+        String[] items = {excluded ? "取消排除此目录" : "扫描时排除此目录", FolderTools.MANAGE};
         // ⚠️ 不能同时用 setMessage + setItems：AlertDialog 两者都设时，
         // AOSP 的 AlertController.setupContent() 见到 mMessage != null 就 return，
         // 列表永远装不进 contentPanel —— 菜单项会静默消失（真机实测踩到）。
@@ -588,6 +592,10 @@ public class FolderBrowser extends FrameLayout {
         AppDialogs.builder(ctx)
                 .setTitle(g.title + "\n" + g.path)
                 .setItems(items, (d, w) -> {
+                    if (w == 1) {
+                        FolderTools.books(ctx,0,g.path,g.files,this::render);
+                        return;
+                    }
                     if (excluded) {
                         Prefs.removeExcluded(g.path, Prefs.SCOPE_PDF);
                         // ⚠️ 1.12.7 修：这条分支原来**没有重绘** —— 取消排除后
@@ -725,6 +733,8 @@ public class FolderBrowser extends FrameLayout {
         if (done || started) items.add(done ? "取消已读标记" : "重置为未读");
         items.add("只显示所在文件夹");
         items.add("文件信息");
+        items.add(FolderTools.THROUGH);
+        items.add(CollectionsPanel.ACTION);
         items.add(ReadingSession.ACTION);
         items.add(ShelfDeletion.ACTION);
         AppDialogs.builder(ctx)
@@ -732,6 +742,8 @@ public class FolderBrowser extends FrameLayout {
                 .setItems(items.toArray(new String[0]), (d, w) -> {
                     String chosen = items.get(w);
                     if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, filePath);
+                    if (FolderTools.THROUGH.equals(chosen)) { FolderTools.through(ctx,0,filePath); return; }
+                    if (CollectionsPanel.ACTION.equals(chosen)) { CollectionsPanel.add(ctx, 0, filePath); return; }
                     if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, filePath, false); return; }
                     if (chosen.equals(fav ? "取消收藏" : "加入收藏")) {
                         Prefs.toggleFav(Prefs.FAV_SCOPE_PDF, filePath);
@@ -812,7 +824,7 @@ public class FolderBrowser extends FrameLayout {
     }
 
     /** 统一列表适配器（文件夹 + PDF 文件 + 系列同层排布，视觉节奏与漫画 / 小说一致）。 */
-    private final class ShelfListAdapter extends BaseAdapter implements RefreshableAdapter {
+    private final class ShelfListAdapter extends ShelfStyle.Rows implements RefreshableAdapter {
         private final List<?> items;
         private final int[] done;
 
@@ -884,6 +896,7 @@ public class FolderBrowser extends FrameLayout {
                 sub.setSingleLine(true);
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 text.addView(sub);
+                ShelfStyle.title(row,name,0,false);
                 Ui.addShelfProgress(text);
 
                 TextView chev = Ui.text(ctx, "›", 20, Palette.textSub(ctx));
@@ -908,7 +921,7 @@ public class FolderBrowser extends FrameLayout {
                 cover.setColorFilter(null);
                 cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 cover.setBackgroundColor(Palette.tint(ctx));
-                cover.setGroup(g, Palette.tint(ctx));
+                cover.setGroup(g, Palette.tint(ctx), 0);
                 Ui.bindNewBadge(badge, null);
                 name.setText(g.title);
                 sub.setText(folderSubtitle(g, done[i]));
@@ -923,9 +936,10 @@ public class FolderBrowser extends FrameLayout {
             File file = series == null ? (File) item : series.files.get(0);
             String filePath = file.getAbsolutePath();
             bindSelection(row, series == null ? file : null, 16);
-            name.setText(series == null ? Util.displayName(filePath) : series.title());
+            name.setText(series == null ? ShelfStyle.name(ctx,0,false,Util.displayName(filePath)) : series.title());
             sub.setText(series != null ? seriesProgressLine(series)
                     : ShelfText.recent(file, "PDF", ShelfText.pageProgress(filePath)));
+            if (series == null) ShelfStyle.detail(sub,0,false,file);
             Prefs.Progress reading = series == null && Prefs.isShowProgress() ? Prefs.getProgress(filePath) : null;
             int barPercent = series != null ? seriesPercent(series)
                     : (reading == null || !reading.started() ? -1 : reading.percent());
@@ -944,7 +958,7 @@ public class FolderBrowser extends FrameLayout {
     }
 
     /** 统一九宫格适配器（文件夹 + PDF 文件 + 系列同层排布）。 */
-    private final class ShelfGridAdapter extends BaseAdapter implements RefreshableAdapter {
+    private final class ShelfGridAdapter extends ShelfStyle.Rows implements RefreshableAdapter {
         private final List<?> items;
         private final int[] done;
 
@@ -1020,6 +1034,8 @@ public class FolderBrowser extends FrameLayout {
                 prog.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 prog.setPadding(dp(2), dp(2), dp(2), 0);
                 cell.addView(prog);
+                ShelfStyle.title(cell,name,0,true);
+                ShelfStyle.cover(iv,0);
                 Ui.addShelfProgress(cell, 4, 5);
             }
 
@@ -1037,7 +1053,7 @@ public class FolderBrowser extends FrameLayout {
                 iv.setColorFilter(null);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 iv.setBackground(Ui.rect(Palette.tint(ctx), dp(8)));
-                iv.setGroup(g, Palette.tint(ctx));
+                iv.setGroup(g, Palette.tint(ctx), 0);
                 Ui.bindNewBadge(badge, null);
                 name.setText(g.title);
                 prog.setText(folderSubtitle(g, done[i]));
@@ -1065,9 +1081,10 @@ public class FolderBrowser extends FrameLayout {
 
             File f = (File) o;
             final String filePath = f.getAbsolutePath();
-            name.setText(Util.displayName(filePath));
+            name.setText(ShelfStyle.name(ctx,0,true,Util.displayName(filePath)));
             renderProgress(prog, filePath);
             ShelfText.bindGridSize(prog, f);
+            ShelfStyle.detail(prog,0,true,f);
             Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(filePath) : null;
             Ui.bindShelfProgress(cell, reading == null || !reading.started() ? -1 : reading.percent());
             Ui.bindNewBadge(badge, f);

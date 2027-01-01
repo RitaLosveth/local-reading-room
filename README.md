@@ -4,13 +4,20 @@
 
 ## 下载与安装
 
-源码版本 **1.30.0**（197），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.31.0**（198），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.30.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.30.0/local-reading-room-v1.30.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.31.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.31.0/local-reading-room-v1.31.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 
 进入主界面时，应用先查找本机已下载的安装包。自动联网检查成功后，通常至少间隔 6 小时才会再次请求 GitHub。需要立即检查时，打开「更多 → 关于 → 检查更新」，下载后按 Android 提示确认安装。
+
+## 整理书架与首页
+
+- 在首页点「自定义首页」调整模块。打开「最近新增」首次建立基线，此后打开该页或运行智能书库检查时更新。时间以应用发现文件时为准。扫描范围和授权不变时结果更准确。
+- 长按书籍或视频，可放入「稍后阅读」或自建收藏夹。长按目录进入「管理目录与批量操作」，能置顶、选封面、指定排序、批量加入收藏夹和更新进度。请核对数量和起止文件，批量进度暂不支持一键撤销。
+- 在网格上双指捏合调整列数。「更多 → 书库与扫描 → 书架显示」按板块分别调整列表和网格。快速滚动按当前排列显示首字。
+- 在「更多」搜索设置。「记录与备份」中可以查看或暂停阅读和观看时长统计。临时打开不计入统计。按板块用时、视频统计和排行从 v1.31.0 开始记录。
 
 ## 支持的内容
 

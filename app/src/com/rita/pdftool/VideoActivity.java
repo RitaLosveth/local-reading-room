@@ -491,6 +491,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     @Override public void onState(VideoPlayback session, VideoPlayback.State state) {
         if (!foreground || !current(session) || completed) return;
+        trackWatchTime(state.playing);
         boolean wasPlaying = playing();
         playbackState = state;
         if (state.playing && state.position > 0) watchedToEnd = false;
@@ -537,6 +538,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void onCompleted(boolean manual) {
+        flushWatchTime(true);
         pendingSeekSerial = 0;
         completed = true;
         playRequested = false;
@@ -615,6 +617,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override protected void onPause() {
+        flushWatchTime(false);
         foreground = false;
         pausedByTransientFocus = false;
         if (audioGuard != null) {
@@ -663,6 +666,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void releasePlayer() {
+        flushWatchTime(false);
         if (favoritePulse != null) favoritePulse.stop();
         if (audioGuard != null) audioGuard.abandonFocus();
         ui.removeCallbacks(openTimeout);
@@ -1063,7 +1067,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     private void findNeighbors() {
         int token = ++mediaGeneration;
         Uri folder = parent, playing = uri;
-        int sortMode = settings.sort();
+        int sortMode = FolderTools.order(this, 3, folder == null ? null : folder.toString(), settings.sort());
         previous = next = null;
         if (folder != null && folder.equals(playlistParent) && sortMode == playlistSort && playlist != null) {
             Uri[] cached = VideoDirectory.adjacentInList(playlist, playing);
@@ -1567,6 +1571,21 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private int dp(float n) { return Ui.dp(this, n); }
+    private long watchStart, watchMs;
+    private void trackWatchTime(boolean playing) {
+        if (sessionMode.temporary) return;
+        long now = android.os.SystemClock.elapsedRealtime();
+        if (playing && watchStart == 0) watchStart = now;
+        if (!playing && watchStart > 0) { watchMs += Math.max(0, now-watchStart); watchStart = 0; }
+    }
+    private void flushWatchTime(boolean done) {
+        if (sessionMode == null || sessionMode.temporary || uri == null) return;
+        trackWatchTime(false);
+        if (watchMs >= 1000 || done) ReadingStats.record(this, 3, uri.toString(), title,
+                System.currentTimeMillis()-watchMs, watchMs/1000, done);
+        watchMs = 0;
+    }
+
     private VideoFolderOptions folderOptions;
     private boolean firstFrame, manualTail, restoreAudio, restoreSubtitle;
     private int loopA = -1, loopB = -1;

@@ -754,11 +754,11 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void saveReadTime() {
         long start = resumeAt;
         resumeAt = 0;
-        if (sessionMode.temporary || !loaded || path == null || start <= 0) return;
+        if (sessionMode.temporary || !ReadingStats.enabled(this) || !loaded || path == null || start <= 0) return;
         long sec = Math.min(12 * 3600L, (System.currentTimeMillis() - start) / 1000);
         if (sec < 1) return;
         Prefs.addReadSeconds(path, sec);
-        Prefs.addReadingSpan(start, sec);
+        ReadingStats.record(this, 2, path, displayTitle(), start, sec, readToEnd && view.isAtEnd());
     }
 
     private void updateChrome() {
@@ -966,7 +966,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         String opened = path;
         volumeLookup = new Thread(() -> {
             Thread request = Thread.currentThread();
-            File candidate = Util.siblingBook(opened, forward, Prefs.SCOPE_NOVEL);
+            File candidate = FolderTools.adjacent(opened, forward, Prefs.SCOPE_NOVEL);
             ui.post(() -> {
                 // 等待扫描时可能已离开、换书或回翻。过期结果不能接管当前阅读页。
                 if (request != volumeLookup) return;

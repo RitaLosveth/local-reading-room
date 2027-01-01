@@ -198,7 +198,11 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
             }
             updateSelectionUi();
         }));
-        selFav = selAction("收藏", v -> onFavAction());
+        selFav = selAction("收藏", v -> AppDialogs.builder(ctx).setTitle("管理所选内容")
+                .setItems(new String[]{mode == MODE_FAV ? "取消收藏" : "加入收藏", CollectionsPanel.ACTION},(d,i) -> {
+                    if (i == 0) onFavAction();
+                    else { CollectionsPanel.addFiles(ctx, 2, selected); exitSelection(); }
+                }).show());
         selBar.addView(selFav);
         selDel = selAction("删除", v -> onDeleteAction());
         selBar.addView(selDel);
@@ -212,6 +216,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         // ---- 列表 / 状态 ----
         FrameLayout body = new FrameLayout(c);
         list = new ListView(c);
+        ShelfStyle.setup(list,2,"library",null);
         // 底部让出玻璃导航条，否则最后一条滚不出来
         list.setPadding(Ui.dp(c, 20), Ui.dp(c, 8), Ui.dp(c, 20),
                 Ui.dp(c, 10) + Glass.navInsetPx(c));
@@ -227,6 +232,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         grid = all ? new GridView(c) : null;
         if (grid != null) {
             grid.setNumColumns(3);
+            ShelfStyle.setup(grid,2,"library",null);
             grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
             grid.setHorizontalSpacing(Ui.dp(c, 10));
             grid.setVerticalSpacing(Ui.dp(c, 12));
@@ -578,7 +584,8 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
             if (folders.isEmpty() && data.isEmpty()) data.addAll(cur.files);
         }
         folders.sort((a, b) -> Util.compareNovelNames(a.title, b.title));
-        data.sort(NovelSort.comparator(sortMode));
+        FolderTools.pinFirst(ctx,2,folders);
+        data.sort(NovelSort.comparator(FolderTools.order(ctx,2,path.isEmpty() ? null : path.get(path.size()-1).path,sortMode)));
     }
 
     /** 把「本目录文件」那张卡拆掉，文件直接铺到列表里（与漫画页同一做法） */
@@ -941,12 +948,16 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         if (done) actions.add("标为在读");
         if (position != null) actions.add("重置为未读");
         actions.add("文件信息");
+        actions.add(FolderTools.THROUGH);
+        actions.add(CollectionsPanel.ACTION);
         actions.add(ReadingSession.ACTION);
         actions.add(ShelfDeletion.ACTION);
         AppDialogs.builder(ctx).setTitle(stripExtName(book.getName()))
                 .setItems(actions.toArray(new String[0]), (d, w) -> {
                     String chosen = actions.get(w);
                     if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, path);
+                    if (FolderTools.THROUGH.equals(chosen)) { FolderTools.through(ctx,2,path); return; }
+                    if (CollectionsPanel.ACTION.equals(chosen)) { CollectionsPanel.add(ctx, 2, path); return; }
                     if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, path, true); return; }
                     if ("文件信息".equals(chosen)) { ShelfText.fileDetails(ctx, book); return; }
                     if (ShelfDeletion.ACTION.equals(chosen)) {
@@ -1144,7 +1155,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         return done >= total ? 100 : Math.min(99, done * 100 / total);
     }
 
-    private final class NovelAdapter extends BaseAdapter {
+    private final class NovelAdapter extends ShelfStyle.Rows {
         private final boolean tiles;
         NovelAdapter(boolean tiles) { this.tiles = tiles; }
         @Override public int getCount() { return folders.size() + data.size(); }
@@ -1243,6 +1254,8 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 col.addView(name);
                 col.addView(sub);
+                ShelfStyle.title(row,name,2,tiles);
+                if (tiles) ShelfStyle.cover(coverBox,2);
                 if (tiles) Ui.addShelfProgress(col, 4, 5);
                 else Ui.addShelfProgress(col);
 
@@ -1270,6 +1283,9 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                 mark.setTextColor(Palette.accent(ctx));
                 mark.setBackground(Ui.outline(ctx, Palette.tint(ctx), Palette.divider(ctx), 5));
                 Ui.bindNewBadge(row.findViewById(R.id.badge_new), null);
+                String pinnedCover = FolderTools.cover(ctx,2,fd.path);
+                if (pinnedCover != null && fd.files.contains(new File(pinnedCover)))
+                    bindNovelCover(cover,mark,pinnedCover,Ui.dp(ctx,tiles ? 220 : 120));
                 name.setText(fd.title);
                 int doneCount = countFinished(fd.files);
                 sub.setText(folderSubtitle(fd, doneCount));
@@ -1279,7 +1295,14 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
                     if (selecting) toggleFolder(fd);
                     else enterFolder(fd);
                 });
-                row.setOnLongClickListener(v -> { if (!selecting) excludeFolder(fd); return true; });
+                row.setOnLongClickListener(v -> {
+                    if (!selecting) AppDialogs.builder(ctx).setTitle(fd.title)
+                            .setItems(new String[]{FolderTools.MANAGE,"排除文件夹"}, (dialog,i) -> {
+                                if (i==0) FolderTools.books(ctx,2,fd.path,fd.files,NovelView.this::rebuild);
+                                else excludeFolder(fd);
+                            }).setNegativeButton("取消",null).show();
+                    return true;
+                });
                 // 1.24.18：整行无障碍描述。瓦片模式（tiles）内容更少，
                 // 但仍然把「书名 + 本数 + 文件夹」念全，不然网格里只剩一个孤零零的 DIR。
                 bindRowA11y(row, fd.title + "，" + Util.speakable(sub.getText()) + "，文件夹",
@@ -1300,8 +1323,9 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
             bindNovelCover(cover, mark, path, tiles ? Ui.dp(ctx, 220) : Ui.dp(ctx, 120));
             Ui.bindNewBadge(row.findViewById(R.id.badge_new), f);
 
-            name.setText(stripExtName(f.getName()));
+            name.setText(ShelfStyle.name(ctx,2,tiles,f.getName()));
             sub.setText(ShelfText.recent(f, extOf(f), mode == MODE_ALL ? null : ShelfText.novelProgress(path)));
+            ShelfStyle.detail(sub,2,tiles,f);
             Prefs.NovelPosition reading = Prefs.isShowProgress() ? Prefs.getNovelPosition(path) : null;
             Ui.bindShelfProgress(row, reading == null ? -1 : reading.percent());
             chev.setVisibility(View.GONE);

@@ -18,6 +18,7 @@ final class MoreDialogs {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清空", (d, w) -> {
                     Prefs.clearAllProgress();
+                    ReadingStats.clearHistory(ctx, false);
                     JumpHistory.clear(ctx, false);
                     PdfEngine.clearPasswordCache();
                     ((MainActivity) ctx).toast("已清空阅读记录、进度与时长");
@@ -34,6 +35,7 @@ final class MoreDialogs {
                 .setNegativeButton("取消", null)
                 .setPositiveButton("清空", (d, w) -> {
                     boolean cleared = new VideoHistory(ctx).clearWatchHistory();
+                    ReadingStats.clearHistory(ctx, true);
                     JumpHistory.clear(ctx, true);
                     if (cleared) main.videoHistoryChanged();
                     main.toast(cleared ? "已清空视频观看记录" : "没有视频观看记录可清空");

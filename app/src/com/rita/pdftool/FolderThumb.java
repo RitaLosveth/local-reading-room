@@ -120,7 +120,7 @@ final class FolderThumb extends ImageView {
      * @param g       分组（null = 退化成纯图标）
      * @param bgFallback 没有封面时的底色
      */
-    void setGroup(PdfGrouping.Group g, int bgFallback) {
+    void setGroup(PdfGrouping.Group g, int bgFallback, int kind) {
         // 先清干净：复用条目上一条的拼贴不能留下来
         mainBm = sub1Bm = sub2Bm = null;
         mainTag = sub1Tag = sub2Tag = null;
@@ -130,6 +130,8 @@ final class FolderThumb extends ImageView {
         iconPaint.setColor(Palette.accent(getContext()));
 
         List<String> covers = coversOf(g);
+        String chosen = g == null ? null : FolderTools.cover(getContext(),kind,g.path);
+        if (chosen != null && g.files.contains(new File(chosen))) covers = java.util.Collections.singletonList(chosen);
         if (covers.isEmpty()) {
             iconOnly = true;
             setBackgroundColor(bgFallback);

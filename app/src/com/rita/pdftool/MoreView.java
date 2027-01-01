@@ -196,6 +196,7 @@ public class MoreView extends LinearLayout {
         copy.addView(hint);
         identity.addView(copy, new LayoutParams(0, -2, 1));
         place(identity, 4, 8);
+        addGroup(null, detailRow(R.drawable.ic_search, "搜索设置", "搜索功能并打开对应设置页", "", v -> searchSettings()));
         addGroup("全部设置",
                 entry(Page.APPEARANCE, colors.title),
                 entry(Page.QUICK, quickCount() + " / 6 已开启"),
@@ -204,6 +205,41 @@ public class MoreView extends LinearLayout {
                 entry(Page.RECORDS, ""),
                 entry(Page.ADVANCED, ""),
                 entry(Page.ABOUT, BuildConfig.VERSION_NAME));
+    }
+
+    private void searchSettings() {
+        android.widget.EditText input = new android.widget.EditText(ctx);
+        input.setTextColor(Palette.textMain(ctx));
+        input.setHintTextColor(Palette.textSub(ctx));
+        input.setSingleLine();
+        input.setHint("例如 常亮、自动阅读、统计");
+        String[] hints = {
+                "主题 液态玻璃 纸色 夜间 亮度 反色 动画",
+                "续播 缩略图 默认临时打开 不记进度 常亮",
+                "小说 字体 字号 纸色 TXT 净化",
+                "左右 滚动 漫画 长按 动图 翻页 接卷 间距",
+                "排除文件夹 书库 隐藏 扫描范围 查重 系列 路径 书架显示 网格 列表 列数 捏合 封面比例 扩展名 标题行数 大小 日期 紧凑 快速滚动 首字定位",
+                "自动播放 连播 屏蔽文件夹 预览缓存",
+                "进度 清空 统计 收藏夹 重新关联 日历 排行",
+                "刷新率 画质 缓存 清理 恢复默认 调试",
+                "更新 版本 诊断 引擎"};
+        AppDialogs.builder(ctx).setTitle("搜索设置").setView(input)
+                .setPositiveButton("搜索",(d,w)-> {
+                    List<Page> hits = new java.util.ArrayList<>();
+                    List<String> labels = new java.util.ArrayList<>();
+                    String[] words = ResourceSearch.terms(input.getText().toString());
+                    for (Page dest : Page.values()) {
+                        String text = dest.title + " " + dest.subtitle + " " + hints[dest.ordinal()];
+                        String key = ResourceSearch.normalize(text);
+                        boolean found = true;
+                        for (String word : words) if (!key.contains(word)) found = false;
+                        if (found) { hits.add(dest); labels.add(dest.title + "\n" + dest.subtitle); }
+                    }
+                    if (hits.size() == 1) { showPage(hits.get(0),0); return; }
+                    AppDialogs.builder(ctx).setTitle(hits.isEmpty() ? "没有匹配的设置" : "选择设置页")
+                            .setItems(labels.toArray(new String[0]),(x,i)->showPage(hits.get(i),0))
+                            .setNegativeButton("重新搜索",(x,i)->searchSettings()).show();
+                }).setNegativeButton("取消", null).show();
     }
 
     private View entry(Page dest, String value) {
@@ -279,6 +315,9 @@ public class MoreView extends LinearLayout {
                         switchRow("阅读时屏幕常亮", Prefs.isKeepOn(), Prefs::setKeepOn));
                 break;
             case LIBRARY:
+                addGroup(null, detailRow(R.drawable.ic_settings_library, "书架显示",
+                        "列数可双指缩放 · 封面比例 · 标题与快速滚动", "",
+                        v -> ShelfStyle.settings((MainActivity)ctx)));
                 addGroup(null, detailRow(R.drawable.ic_settings_library, "智能书库",
                         "重复文件检测 · 空间统计 · 未读与异常文件", "",
                         v -> ((MainActivity) ctx).showSmartLibrary()));
@@ -346,7 +385,10 @@ public class MoreView extends LinearLayout {
                         detailRow(R.drawable.ic_media_video, "重新关联视频", "逐条选文件或批量核对目录",
                                 new VideoBackup(ctx).pendingSummary(), v -> ((MainActivity) ctx).showVideoRelink()),
                         detailRow(R.drawable.ic_delete, "清空阅读记录", "清除最近、阅读进度与时长", "", v -> confirmClear()));
-                addGroup("阅读统计", clickRow("阅读统计", todayStatLabel(), v -> showReadStats()));
+                addGroup("阅读与观看统计",
+                        clickRow("阅读统计", todayStatLabel(), v -> ReadingStats.show((MainActivity)ctx)),
+                        clickRow("最近 7 天趋势", "查看柱状图或清零", v -> showReadStats()),
+                        switchRow("记录阅读和观看时长", ReadingStats.enabled(ctx), value -> ReadingStats.enable(ctx,value)));
                 break;
             case ADVANCED:
                 addGroup("性能与缓存",
@@ -792,7 +834,7 @@ public class MoreView extends LinearLayout {
 
     /** 「记录」分组里那行右侧的摘要：今天读了多久 */
     private String todayStatLabel() {
-        long today = Prefs.getTodaySeconds();
+        long today = ReadingStats.today(ctx);
         return today <= 0 ? "今天还没读" : ("今天 " + Prefs.formatDuration(today));
     }
 
@@ -812,7 +854,7 @@ public class MoreView extends LinearLayout {
      */
     private void exportBackup() {
         AppDialogs.builder(ctx).setTitle("导出备份")
-                .setMessage("备份 PDF、漫画、小说和视频的进度、最近与收藏，也保存视频屏蔽名单。不包含原文件或存储授权。"
+                .setMessage("备份 PDF、漫画、小说和视频的进度、最近、收藏和自定义收藏夹，也保存视频屏蔽名单。不包含原文件或存储授权。"
                         + "\n\n换手机时请另外复制书籍和视频，导入后按需重新关联。")
                 .setPositiveButton("选择保存位置", (d, w) -> writeBackup())
                 .setNegativeButton("取消", null).show();
@@ -837,6 +879,7 @@ public class MoreView extends LinearLayout {
                 BackupFormat.Backup backup = Prefs.exportBackup();
                 org.json.JSONObject payloadObject = new org.json.JSONObject(BackupFormat.toJson(backup, appName));
                 payloadObject.put("video", new VideoBackup(host.getApplicationContext()).exportData());
+                payloadObject.put(CollectionsPanel.BACKUP, CollectionsPanel.export(host));
                 String payload = payloadObject.toString(2);
                 if (payload.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 8 * 1024 * 1024)
                     throw new java.io.IOException("记录超过 8 MB");
@@ -887,17 +930,18 @@ public class MoreView extends LinearLayout {
                 org.json.JSONObject root = new org.json.JSONObject(text);
                 BackupFormat.Backup backup = Prefs.parseBackup(root);
                 org.json.JSONObject videos = root.optJSONObject("video");
+                CollectionList lists = CollectionsPanel.parse(root.optJSONArray(CollectionsPanel.BACKUP));
                 Prefs.MergeResult preview = Prefs.previewBackup(backup);
                 int books = BookRelink.missing(backup).size();
                 int pending = new VideoBackup(ctx).previewPending(videos);
-                String message = preview.summary() + "\n\n待定位书籍：" + books + " 本 · 待关联视频：" + pending + " 条"
+                String message = preview.summary() + "\n收藏夹：" + lists.folders.size() + " 个（同名合并，保留原顺序）" + "\n\n待定位书籍：" + books + " 本 · 待关联视频：" + pending + " 条"
                         + (backup.badEntries > 0 ? "\n会跳过 " + backup.badEntries + " 条格式不正确的记录。" : "")
                         + "\n\n确认前不会写入记录，不会复制文件或授予访问权限。";
                 host.runOnUiThread(() -> {
                     if (host.isFinishing() || host.isDestroyed()) return;
                     AppDialogs.builder(ctx).setTitle("导入预览").setMessage(message)
                             .setNegativeButton("取消", null)
-                            .setPositiveButton("确认导入", (d, w) -> applyBackup(host, backup, videos)).show();
+                            .setPositiveButton("确认导入", (d, w) -> applyBackup(host, backup, videos, lists)).show();
                 });
             } catch (Exception error) {
                 host.runOnUiThread(() -> {
@@ -909,7 +953,7 @@ public class MoreView extends LinearLayout {
 
     private boolean applyingBackup;
 
-    private void applyBackup(MainActivity host, BackupFormat.Backup backup, org.json.JSONObject videos) {
+    private void applyBackup(MainActivity host, BackupFormat.Backup backup, org.json.JSONObject videos, CollectionList lists) {
         if (applyingBackup) return;
         applyingBackup = true;
         host.toast("正在导入备份…");
@@ -917,6 +961,7 @@ public class MoreView extends LinearLayout {
             try {
                 Prefs.MergeResult result = Prefs.mergeBackup(backup);
                 int pending = new VideoBackup(ctx.getApplicationContext()).importData(videos);
+                CollectionsPanel.merge(ctx,lists);
                 host.runOnUiThread(() -> {
                     applyingBackup = false;
                     if (host.isFinishing() || host.isDestroyed()) return;
@@ -1002,6 +1047,7 @@ public class MoreView extends LinearLayout {
                         + "每本书的累计时长和阅读进度不受影响。")
                 .setPositiveButton("清空", (d, w) -> {
                     Prefs.clearDailyStats();
+                    ReadingStats.clear(ctx);
                     ((MainActivity) ctx).toast("已清空阅读统计");
                     ((MainActivity) ctx).recreate();
                 })

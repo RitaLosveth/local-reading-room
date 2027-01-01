@@ -355,6 +355,8 @@ final class VideoShelf extends LinearLayout {
             }
             grid.setSelector(new ColorDrawable(0));
             grid.setAdapter(gridRows);
+            ShelfStyle.setup(list,3,String.valueOf(index),null);
+            ShelfStyle.setup(grid,3,String.valueOf(index),null);
             for (AbsListView view : new AbsListView[]{list, grid}) {
                 view.setClipToPadding(false);
                 VideoThumbnails.attachScrollPause(view);
@@ -841,10 +843,14 @@ final class VideoShelf extends LinearLayout {
                 }
                 shown.add(item);
             }
-            int sortMode = settings.sort();
+            int sortMode = FolderTools.order(host,3,path.isEmpty() ? null :
+                    path.get(path.size()-1).uri.toString(),settings.sort());
             if (index == LIBRARY) shown.sort((a, b) -> {
                 if (a.directory != b.directory) return a.directory ? -1 : 1;
-                if (a.directory) return Util.naturalCompare(a.name, b.name);
+                if (a.directory) {
+                    int pin = Boolean.compare(FolderTools.pinned(host,3,b.uri.toString()), FolderTools.pinned(host,3,a.uri.toString()));
+                    return pin == 0 ? Util.naturalCompare(a.name, b.name) : pin;
+                }
                 return VideoDirectory.compareVideos(a.name, a.modified, a.bytes,
                         b.name, b.modified, b.bytes, sortMode);
             });
@@ -953,7 +959,11 @@ final class VideoShelf extends LinearLayout {
         private boolean manage(Item item) {
             if (item.directory) {
                 AppDialogs.builder(host).setTitle(item.name)
-                        .setItems(new String[]{"屏蔽此文件夹"}, (dialog, action) -> {
+                        .setItems(new String[]{FolderTools.MANAGE,"屏蔽此文件夹"}, (dialog, action) -> {
+                            if (action == 0) {
+                                FolderTools.videos(host,item.uri,null,host::refreshReadingRoom);
+                                return;
+                            }
                             String key = VideoFolderBlocks.key(item.uri);
                             if (blocks.entries().containsKey(key)) return;
                             blocks.add(key, item.name);
@@ -977,11 +987,15 @@ final class VideoShelf extends LinearLayout {
             if (hasProgress) options.add("重置为未看");
             options.add("文件信息");
             if (ShelfSwipeOrder.isRecent(index)) options.add("移出最近");
+            options.add(FolderTools.THROUGH);
+            options.add(CollectionsPanel.ACTION);
             options.add(ReadingSession.ACTION);
             options.add(ShelfDeletion.ACTION);
             AppDialogs.builder(host).setTitle(item.name).setItems(options.toArray(new String[0]), (dialog, which) -> {
                 String selected = options.get(which);
                         if (JumpHistory.isChange(selected)) JumpHistory.beforeMark(host, item.uri);
+                        if (FolderTools.THROUGH.equals(selected)) { FolderTools.videos(host,item.parent,item.uri,host::refreshReadingRoom); return; }
+                        if (CollectionsPanel.ACTION.equals(selected)) { CollectionsPanel.add(host, 3, item.uri.toString()); return; }
                         if (ReadingSession.ACTION.equals(selected)) { host.startActivity(VideoActivity.playIntent(host, item.uri, item.parent).putExtra(ReadingSession.EXTRA, true)); return; }
                 if (ShelfDeletion.ACTION.equals(selected)) {
                     ShelfDeletion.confirmVideo(host, item.uri, false);
@@ -1014,7 +1028,8 @@ final class VideoShelf extends LinearLayout {
             return true;
         }
 
-        private final class Rows extends BaseAdapter {
+        private final class Rows extends ShelfStyle.Rows {
+            @Override String label(int i) { return getItem(i).name; }
             final boolean tile;
             Rows(boolean tile) { this.tile = tile; }
             @Override public int getCount() { return shown.size(); }
@@ -1040,10 +1055,11 @@ final class VideoShelf extends LinearLayout {
         final ImageView thumbnail, folderGlyph, folderBadge;
         final PageMotion.Progress progress;
         final boolean libraryRow;
-        final boolean libraryPage;
+        final boolean libraryPage, tiles;
         Item bound;
         Row(boolean tile, boolean wide, boolean libraryRow, boolean libraryPage) {
             super(host);
+            this.tiles = tile;
             this.libraryRow = libraryRow;
             this.libraryPage = libraryPage;
             boolean portrait = tile || wide;
@@ -1060,7 +1076,7 @@ final class VideoShelf extends LinearLayout {
             } else {
                 if (!wide) setPadding(dp(10), dp(8), dp(10), dp(8));
                 Ui.shelfCard(this, false, 18);
-                setLayoutParams(new AbsListView.LayoutParams(-1, tile ? dp(164) : -2));
+                setLayoutParams(new AbsListView.LayoutParams(-1, -2));
                 setMinimumHeight(dp(70));
             }
             FrameLayout preview = wide ? new WidePreview(host) : new FrameLayout(host);
@@ -1122,6 +1138,8 @@ final class VideoShelf extends LinearLayout {
             if (!libraryRow) name.setTypeface(Typeface.DEFAULT_BOLD);
             name.setMaxLines(2);
             name.setEllipsize(libraryRow ? TextUtils.TruncateAt.MIDDLE : TextUtils.TruncateAt.END);
+            ShelfStyle.title(this,name,3,tile);
+            if (tile) ShelfStyle.cover(preview,3);
             texts.addView(name);
             subtitle = Ui.text(host, "", libraryRow ? 11f : (tile && libraryPage ? 11f : 12f), Palette.textSub(host));
             subtitle.setSingleLine(true);
@@ -1167,7 +1185,10 @@ final class VideoShelf extends LinearLayout {
             folderGlyph.setVisibility(item.directory ? VISIBLE : GONE);
             folderBadge.setVisibility(item.directory ? VISIBLE : GONE);
             if (format != null) format.setText(type);
-            if (item.directory && item.coverUri != null) {
+            String chosenCover = item.directory ? FolderTools.cover(host,3,item.uri.toString()) : null;
+            if (chosenCover != null && (item.folderVideos == null || item.folderVideos.contains(Uri.parse(chosenCover)))) {
+                VideoThumbnails.bind(thumbnail,Uri.parse(chosenCover),0,settings.thumbnails());
+            } else if (item.directory && item.coverUri != null) {
                 VideoThumbnails.bind(thumbnail, item.coverUri, item.coverModified, settings.thumbnails());
             } else if (item.directory) {
                 VideoThumbnails.bindFolder(thumbnail, item.uri, excluded, settings.thumbnails());
@@ -1175,7 +1196,7 @@ final class VideoShelf extends LinearLayout {
                 VideoThumbnails.bind(thumbnail, item.uri, item.modified, settings.thumbnails());
             }
             if (chevron != null) chevron.setVisibility(item.directory ? VISIBLE : GONE);
-            name.setText(item.name);
+            name.setText(item.directory ? item.name : ShelfStyle.name(host,3,tiles,item.name));
             if (newBadge != null) {
                 boolean showNew = !item.directory && item.newlyAdded && history.openedAt(item.uri) == 0
                         && watchedOf(item.uri) == null;
@@ -1228,6 +1249,7 @@ final class VideoShelf extends LinearLayout {
                 if (seen.duration > 0) info += (seen.position > 0 ? " / " : " · ") + VideoHistory.time(seen.duration);
             }
             subtitle.setText(info);
+            if (!item.directory) ShelfStyle.detail(subtitle,3,tiles,item.bytes,item.modified);
             if (duration != null) {
                 boolean knownDuration = seen != null && seen.duration > 0;
                 duration.setVisibility(knownDuration ? VISIBLE : GONE);

@@ -339,6 +339,37 @@ public class LibraryCheckTest {
         for (Entry row : rows) if (key(row).toLowerCase(Locale.ROOT).contains(term)) n++;
         return n;
     }
+    private static void collections() {
+        ShelfSections sections = new ShelfSections();
+        expect(sections.position(0)==0 && sections.section(10)==0,"empty shelf index");
+        String[] sorted = {"A","ab","1","20","山","山海","a","!"};
+        for (int i=0; i<sorted.length; i++) sections.add(i,sorted[i]);
+        expect(sections.labels.toString().equals("[A, 0–9, 山, A, #]"), "section labels and repeated runs");
+        expect(sections.position(2)==4 && sections.position(999)==7 && sections.position(-2)==0, "section clamping");
+        expect(sections.section(1)==0 && sections.section(3)==1 && sections.section(6)==3, "section position");
+        expect(ArrivalWindow.first(null,false,10) == 0, "baseline");
+        expect(ArrivalWindow.first(0L,true,11) == 0 && ArrivalWindow.first(10L,true,11) == 10, "refresh");
+        expect(ArrivalWindow.first(null,true,11) == 11, "new path");
+        long now = System.currentTimeMillis();
+        expect(ArrivalWindow.cutoff(now,7) < ArrivalWindow.cutoff(now,1)
+                && ArrivalWindow.cutoff(now,1) <= now, "day boundary");
+        CollectionList data = new CollectionList();
+        expect(data.create("稍后阅读") && !data.create(" 稍后阅读 ") && !data.create(" "), "reject bad names");
+        data.move(null, "稍后阅读", Arrays.asList("0:/a.pdf","3:file:///b.mp4","0:/a.pdf"), true);
+        expect(data.folders.get("稍后阅读").size()==2, "dedup across types");
+        data.create("新建");
+        expect(data.rename("新建","常用") && !data.rename("常用","稍后阅读"), "rename");
+        data.move("稍后阅读","常用",Collections.singletonList("0:/a.pdf"),false);
+        expect(!data.folders.get("稍后阅读").contains("0:/a.pdf"), "move");
+        data.move("稍后阅读","常用",Collections.singletonList("3:file:///b.mp4"),true);
+        data.reorder("常用","3:file:///b.mp4",0);
+        expect(data.folders.get("常用").iterator().next().equals("3:file:///b.mp4"), "reorder");
+        CollectionList old = new CollectionList();
+        old.create("常用");
+        old.move(null,"常用",Arrays.asList("1:/c.cbz","0:/a.pdf"),true);
+        data.merge(old);
+        expect(data.folders.get("常用").size()==3 && data.folders.get("稍后阅读").size()==1, "non destructive import");
+    }
     private static void search() {
         expect(ResourceSearch.sizeGroup(-1) == 5 && ResourceSearch.sizeGroup(0) == 1
                 && ResourceSearch.sizeGroup(10L << 20) == 2 && ResourceSearch.sizeGroup(100L << 20) == 3
@@ -383,6 +414,7 @@ public class LibraryCheckTest {
         partialBatch();
         ordinaryFiles();
         folders();
+        collections();
         search();
         System.out.println("LibraryCheckTest PASS: " + assertions);
     }

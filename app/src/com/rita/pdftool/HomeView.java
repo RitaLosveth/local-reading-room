@@ -349,6 +349,7 @@ public class HomeView extends LinearLayout {
 
             // 固定头部由书架分页器承载，列表只占其下方区域。
             list = new ListView(c);
+            ShelfStyle.setup(list,0,"home",null);
             list.setDivider(null);
             list.setDividerHeight(0);
             // 底部额外让出玻璃导航条的高度（1.11.0）：内容区现在满屏铺，
@@ -606,12 +607,13 @@ public class HomeView extends LinearLayout {
             if (selected.isEmpty()) return;
             final int n = selected.size();
             boolean removing = mode == MODE_FAV;
-            String[] items = {removing ? "取消收藏" : "加入收藏", "复制 " + n + " 个路径", ShelfDeletion.ACTION};
+            String[] items = {removing ? "取消收藏" : "加入收藏", "复制 " + n + " 个路径", CollectionsPanel.ACTION, ShelfDeletion.ACTION};
             AppDialogs.builder(ctx)
                     .setTitle("批量操作")
                     .setItems(items, (d, w) -> {
                         if (w == 0) batchFavorite(removing);
                         else if (w == 1) batchCopyPaths();
+                        else if (w == 2) CollectionsPanel.addFiles(ctx, 0, selected);
                         else ShelfDeletion.confirmBooks((MainActivity) ctx, Prefs.SCOPE_PDF,
                                 new ArrayList<>(selected), () -> setSelecting(false));
                     })
@@ -1050,6 +1052,7 @@ public class HomeView extends LinearLayout {
             if (gridView == null) {
                 gridView = new android.widget.GridView(ctx);
                 gridView.setNumColumns(3);
+                ShelfStyle.setup(gridView,0,"home",null);
                 // E5：网格同样在甩动期间暂停缩略图投递
                 ThumbLoader.attachScrollPause(gridView);
                 gridView.setHorizontalSpacing(dp(12));
@@ -1261,6 +1264,8 @@ public class HomeView extends LinearLayout {
                 // 「删除」二字容易被理解成删文件；这里只动最近记录（1.20.0）
                 items.add(getResources().getString(R.string.action_remove_recent));
             }
+            items.add(FolderTools.THROUGH);
+            items.add(CollectionsPanel.ACTION);
             items.add(ReadingSession.ACTION);
             items.add(ShelfDeletion.ACTION);
             AppDialogs.builder(ctx)
@@ -1268,6 +1273,8 @@ public class HomeView extends LinearLayout {
                     .setItems(items.toArray(new String[0]), (d, w) -> {
                         String chosen = items.get(w);
                         if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, path);
+                        if (FolderTools.THROUGH.equals(chosen)) { FolderTools.through(ctx,0,path); return; }
+                        if (CollectionsPanel.ACTION.equals(chosen)) { CollectionsPanel.add(ctx, 0, path); return; }
                         if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, path, false); return; }
                         if (chosen.equals(fav ? "取消收藏" : "加入收藏")) {
                             boolean now = Prefs.toggleFav(Prefs.FAV_SCOPE_PDF, path);
@@ -1540,7 +1547,7 @@ public class HomeView extends LinearLayout {
 
         // ================= Adapter =================
 
-        class Adapter extends BaseAdapter {
+        class Adapter extends ShelfStyle.Rows {
             private final List<Item> data;
             Adapter(List<Item> d) { data = d; }
             @Override public int getCount() { return data.size(); }
@@ -1617,6 +1624,7 @@ public class HomeView extends LinearLayout {
                     t2.setIncludeFontPadding(false);
                     t2.setPadding(0, dp(4), 0, 0);
                     col.addView(t2);
+                    ShelfStyle.title(row,t1,0,false);
                     Ui.addShelfProgress(col);
 
                     row.addView(col);
@@ -1628,8 +1636,9 @@ public class HomeView extends LinearLayout {
                 ImageView2 ic = row.findViewById(android.R.id.icon);
                 ImageView2 chk = row.findViewById(R.id.sel_check);
 
-                t1.setText(Util.displayName(it.path));
+                t1.setText(ShelfStyle.name(ctx,0,false,Util.displayName(it.path)));
                 t2.setText(subTitle(it));
+                ShelfStyle.detail(t2,0,false,new File(it.path));
                 Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(it.path) : null;
                 Ui.bindShelfProgress(row, reading == null || !reading.started() ? -1 : reading.percent());
                 // 「新」角标（1.22.0）：复用条目必须每次重绑，见 Ui.bindNewBadge
@@ -1709,7 +1718,7 @@ public class HomeView extends LinearLayout {
          * <p>⚠️ 复用必须核对 tag：GridView 和 ListView 一样会回收复用单元格，
          * 旧回调晚到就会把 A 书的封面画到 B 书那一格上。
          */
-        class GridAdapter extends BaseAdapter {
+        class GridAdapter extends ShelfStyle.Rows {
             private final List<Item> data;
             GridAdapter(List<Item> d) { data = d; }
 
@@ -1733,9 +1742,8 @@ public class HomeView extends LinearLayout {
                     // 封面容器：封面 + 左上角「新」角标（1.22.0）
                     android.widget.FrameLayout coverBox = new android.widget.FrameLayout(ctx);
                     cell.addView(coverBox, new LinearLayout.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT, 0) {{
-                        weight = 1f;
-                    }});
+                            ViewGroup.LayoutParams.MATCH_PARENT, dp(130)));
+                    ShelfStyle.cover(coverBox,0);
 
                     ImageView2 cover = new ImageView2(ctx);
                     cover.setId(android.R.id.icon);
@@ -1783,6 +1791,7 @@ public class HomeView extends LinearLayout {
                     prog.setSingleLine(true);
                     prog.setPadding(dp(1), dp(1), dp(1), 0);
                     cell.addView(prog);
+                    ShelfStyle.title(cell,name,0,true);
                     Ui.addShelfProgress(cell, 4, 5);
                 }
 
@@ -1791,12 +1800,13 @@ public class HomeView extends LinearLayout {
                 TextView name = cell.findViewById(android.R.id.text1);
                 TextView prog = cell.findViewById(R.id.grid_progress);
 
-                name.setText(Util.displayName(it.path));
+                name.setText(ShelfStyle.name(ctx,0,true,Util.displayName(it.path)));
                 // 进度：和列表副标题同一套文案（已经读 / 读至 xx% / 未读）
                 FolderBrowser.renderProgress(prog, it.path);
                 File file = new File(it.path);
                 if (!FileStatCache.of(file).exists) { prog.setText("待定位"); prog.setVisibility(VISIBLE); }
                 else ShelfText.bindGridSize(prog, file);
+                ShelfStyle.detail(prog,0,true,file);
                 Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(it.path) : null;
                 Ui.bindShelfProgress(cell, reading == null || !reading.started() ? -1 : reading.percent());
                 // 「新」角标（1.22.0）
@@ -1814,7 +1824,7 @@ public class HomeView extends LinearLayout {
 
                 // 封面宽度：三列 = (屏宽 - 左右 padding - 两个间隔) / 3
                 int vw = ctx.getResources().getDisplayMetrics().widthPixels;
-                int cw = (vw - dp(20) - dp(16)) / 3;
+                int cw = Math.max(dp(48), (vw - dp(36)) / Math.max(2,gridView.getNumColumns()));
 
                 Bitmap hit = ThumbLoader.peek(path, (int) (cw * 1.5f));
                 if (hit != null) {

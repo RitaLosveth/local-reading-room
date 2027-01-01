@@ -95,6 +95,7 @@ final class SmartLibrary {
             try {
                 LibraryInventory next = new LibraryInventory(host, monitor);
                 next.scan(false);
+                LibraryArrivals.capture(host, next);
                 LibraryCheck.Result result = new LibraryCheck(monitor).analyze(next.files, inspect);
                 LibraryCheck.check(monitor);
                 host.runOnUiThread(() -> {

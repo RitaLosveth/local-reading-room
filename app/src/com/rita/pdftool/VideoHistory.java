@@ -326,7 +326,7 @@ final class VideoHistory {
         releaseUnused(old);
     }
 
-    private static Uri grantFor(Uri uri) {
+    static Uri grantFor(Uri uri) {
         return DocumentsContract.isTreeUri(uri) ? DocumentsContract.buildTreeDocumentUri(
                 uri.getAuthority(), DocumentsContract.getTreeDocumentId(uri)) : uri;
     }
@@ -508,7 +508,7 @@ final class VideoHistory {
             for (Entry entry : recent) {
                 if (!isDocument(entry.uri)) continue;
                 Uri grant = grantFor(entry.uri);
-                if (!keep.contains(grant) && released.add(grant)) release(grant);
+                if (!keep.contains(grant) && released.add(grant) && !inCollection(grant)) release(grant);
             }
         }
         return changed || favoritesChanged || pinsChanged;
@@ -727,10 +727,16 @@ final class VideoHistory {
         releaseGrantIfUnused(uri);
     }
 
-    private void releaseGrantIfUnused(Uri uri) {
+    static final String COLLECTIONS = "reading_collections";
+
+    private boolean inCollection(Uri grant) {
+        return context.getSharedPreferences(COLLECTIONS, 0).contains("grant." + grant);
+    }
+
+    void releaseGrantIfUnused(Uri uri) {
         if (!isDocument(uri)) return;
         Uri grant = grantFor(uri);
-        if (grant.equals(tree())) return;
+        if (grant.equals(tree()) || inCollection(grant)) return;
         for (Entry entry : entries()) if (isDocument(entry.uri) && grant.equals(grantFor(entry.uri))) return;
         for (Entry entry : favorites()) if (isDocument(entry.uri) && grant.equals(grantFor(entry.uri))) return;
         for (HomeResumePins.Pin pin : homePins.entries())

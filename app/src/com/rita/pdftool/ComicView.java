@@ -233,7 +233,11 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             for (File f : data) selected.add(f.getAbsolutePath());
             updateSelectionUi();
         }));
-        selFav = selAction("收藏", v -> onFavAction());
+        selFav = selAction("收藏", v -> AppDialogs.builder(ctx).setTitle("管理所选内容")
+                .setItems(new String[]{mode == MODE_FAV ? "取消收藏" : "加入收藏", CollectionsPanel.ACTION},(d,i) -> {
+                    if (i == 0) onFavAction();
+                    else { CollectionsPanel.addFiles(ctx, 1, selected); exitSelection(); }
+                }).show());
         selBar.addView(selFav);
         selDel = selAction("删除", v -> onDeleteAction());
         selBar.addView(selDel);
@@ -247,6 +251,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         // ---- 列表 / 网格 / 状态 ----
         FrameLayout body = new FrameLayout(c);
         list = new ListView(c);
+        ShelfStyle.setup(list,1,"library",null);
         // 底部让出玻璃导航条，否则最后一条滚不出来（1.21.1）
         list.setPadding(Ui.dp(c, 20), Ui.dp(c, 8), Ui.dp(c, 20),
                 Ui.dp(c, 10) + Glass.navInsetPx(c));
@@ -261,6 +266,10 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         grid = new GridView(c);
+        ShelfStyle.setup(grid,1,"library",n -> {
+            cols=n;
+            Prefs.setComicCols(all,n);
+        });
         grid.setNumColumns(cols);
         grid.setHorizontalSpacing(Ui.dp(c, 12));
         grid.setVerticalSpacing(Ui.dp(c, 14));
@@ -468,12 +477,16 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         if (book.isDirectory()) {
             items.add("从书架隐藏（不删原图）");
         }
+        items.add(FolderTools.THROUGH);
+        items.add(CollectionsPanel.ACTION);
         items.add(ReadingSession.ACTION);
         items.add(book.isDirectory() ? "删除本地原图…" : ShelfDeletion.ACTION);
         AppDialogs.builder(ctx).setTitle(book.getName())
                 .setItems(items.toArray(new String[0]), (d, w) -> {
                     String chosen = items.get(w);
                     if (JumpHistory.isChange(chosen)) JumpHistory.beforeMark((MainActivity) ctx, path);
+                    if (FolderTools.THROUGH.equals(chosen)) { FolderTools.through(ctx,1,path); return; }
+                    if (CollectionsPanel.ACTION.equals(chosen)) { CollectionsPanel.add(ctx, 1, path); return; }
                     if (ReadingSession.ACTION.equals(chosen)) { ReadingSession.preview(ctx, path, false); return; }
                     if (favorite.equals(chosen)) toggleFav(path);
                     else if ("标为已读".equals(chosen)) {
@@ -669,10 +682,14 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             return;
         }
         final boolean excluded = Prefs.isExcluded(g.path, Prefs.SCOPE_COMIC);
-        String[] items = {excluded ? "取消屏蔽此文件夹" : "屏蔽此文件夹"};
+        String[] items = {excluded ? "取消屏蔽此文件夹" : "屏蔽此文件夹", FolderTools.MANAGE};
         AppDialogs.builder(ctx)
                 .setTitle(g.title + "\n" + g.path)
                 .setItems(items, (d, w) -> {
+                    if (w == 1) {
+                        FolderTools.books(ctx,1,g.path,g.files,this::rebuild);
+                        return;
+                    }
                     if (excluded) {
                         Prefs.removeExcluded(g.path, Prefs.SCOPE_COMIC);
                         toast("已取消屏蔽，正在重新扫描…");
@@ -850,7 +867,8 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             liftLoose(new File(cur.path), data);
             if (folders.isEmpty() && data.isEmpty()) data.addAll(cur.files);
         }
-        Util.sortComics(data, sortMode);
+        FolderTools.pinFirst(ctx,1,folders);
+        Util.sortComics(data, FolderTools.order(ctx,1,path.isEmpty() ? null : path.get(path.size()-1).path,sortMode));
     }
 
     /**
@@ -1599,7 +1617,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         return done >= total ? 100 : Math.min(99, done * 100 / total);
     }
 
-    private final class ComicAdapter extends BaseAdapter {
+    private final class ComicAdapter extends ShelfStyle.Rows {
         @Override public int getCount() { return folders.size() + data.size(); }
         @Override public Object getItem(int i) {
             return i < folders.size() ? folders.get(i) : data.get(i - folders.size());
@@ -1679,6 +1697,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 sub.setEllipsize(android.text.TextUtils.TruncateAt.MIDDLE);
                 col.addView(name);
                 col.addView(sub);
+                ShelfStyle.title(row,name,1,false);
                 Ui.addShelfProgress(col);
 
                 chev = Ui.text(ctx, "›", 20, Palette.textSub(ctx));
@@ -1697,7 +1716,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 cover.setBackgroundColor(Palette.tint(ctx));
                 if (cover instanceof FolderThumb) {
-                    ((FolderThumb) cover).setGroup(fd, Palette.tint(ctx));
+                    ((FolderThumb) cover).setGroup(fd, Palette.tint(ctx), 1);
                 }
                 // 文件夹不是书：角标一律藏掉（复用条目可能残留 VISIBLE）
                 Ui.bindNewBadge(row.findViewById(R.id.badge_new), null);
@@ -1723,8 +1742,9 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             bindRowBg(row, selecting && on, selecting);
             chev.setVisibility(View.GONE);
 
-            name.setText(Util.displayName(path));
+            name.setText(FileStatCache.of(f).isDirectory ? f.getName() : ShelfStyle.name(ctx,1,false,f.getName()));
             sub.setText(bookSubtitle(f, true));
+            ShelfStyle.detail(sub,1,false,f);
             Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(path) : null;
             Ui.bindShelfProgress(row, reading == null || !reading.started() ? -1 : reading.percent());
 
@@ -1750,7 +1770,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
     }
 
     /** 两列/三列封面网格；文件夹在网格里是文件夹图标 + 本数。 */
-    private final class GridAdapter extends BaseAdapter {
+    private final class GridAdapter extends ShelfStyle.Rows {
         @Override public int getCount() { return folders.size() + data.size(); }
         @Override public Object getItem(int i) {
             return i < folders.size() ? folders.get(i) : data.get(i - folders.size());
@@ -1765,7 +1785,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             TextView prog;
             int cellW = (getWidth() - Ui.dp(ctx, 32) - (cols - 1) * Ui.dp(ctx, 12)) / cols;
             if (cellW <= 0) cellW = Ui.dp(ctx, 150);
-            int coverH = cellW * 4 / 3;
+            int coverH = ShelfStyle.height(ctx,1,cellW,cellW * 4 / 3);
             if (convertView instanceof LinearLayout) {
                 cell = (LinearLayout) convertView;
                 // 1.22.0：封面被包进 FrameLayout（叠「新」角标），从容器里取
@@ -1828,6 +1848,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 prog.setGravity(Gravity.CENTER);
                 prog.setPadding(Ui.dp(ctx, 2), Ui.dp(ctx, 2), Ui.dp(ctx, 2), 0);
                 cell.addView(prog);
+                ShelfStyle.title(cell,name,1,true);
                 Ui.addShelfProgress(cell, 4, 5);
             }
 
@@ -1841,7 +1862,7 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                 cover.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 cover.setBackground(Ui.rect(Palette.tint(ctx), Ui.dp(ctx, 8)));
                 if (cover instanceof FolderThumb) {
-                    ((FolderThumb) cover).setGroup(fd, Palette.tint(ctx));
+                    ((FolderThumb) cover).setGroup(fd, Palette.tint(ctx), 1);
                 }
                 // 文件夹不是书：角标一律藏掉
                 Ui.bindNewBadge(cell.findViewById(R.id.badge_new), null);
@@ -1865,8 +1886,9 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
             cell.setBackgroundColor(selecting && on ? Palette.selRowBg(ctx) : 0);
             cover.setAlpha(selecting && on ? 0.55f : 1f);
 
-            name.setText(Util.displayName(path));
+            name.setText(FileStatCache.of(f).isDirectory ? f.getName() : ShelfStyle.name(ctx,1,true,f.getName()));
             sub.setText(bookSubtitle(f, false));
+            ShelfStyle.detail(sub,1,true,f);
             bindProgress(prog, path);
             Prefs.Progress reading = Prefs.isShowProgress() ? Prefs.getProgress(path) : null;
             Ui.bindShelfProgress(cell, reading == null || !reading.started() ? -1 : reading.percent());
