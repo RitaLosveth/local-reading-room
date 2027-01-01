@@ -15,7 +15,7 @@ public enum UiPreset {
             new Colors(0xfff1efe3, 0xfffcfbf2, 0xffedead9, 0xff2e352d, 0xff666c5f,
                     0xffe2dcc6, 0xff5c7a57, 0xff3e5a3c, 0xffe2ebd2, 0xffeae6d2, 0xff7a9271, 0xffb3c49e),
             null, null),
-    GROVE("grove", "林间工作室", "暖纸底 · 默认预设", false,
+    GROVE("grove", "林间工作室", "暖纸底 · 鼠尾草绿", false,
             new Colors(0xfff2efe3, 0xfffbf9ef, 0xffefead8, 0xff2e352d, 0xff666c5f,
                     0xffe3dcc6, 0xff5c7a57, 0xff3e5a3c, 0xffdee8d1, 0xffe9e4cf, 0xff7a9271, 0xffa9bc97),
             null, null),
@@ -25,7 +25,7 @@ public enum UiPreset {
             null, null),
 
     // ---------- 5 套高颜值液态玻璃搭配 ----------
-    LIQUID_GLASS("liquid_glass", "冰川清透", "极简水晶 · 冰湖蔚蓝", true,
+    LIQUID_GLASS("liquid_glass", "冰川清透", "冰湖蔚蓝 · 默认预设", true,
             new Colors(0xffebf2fa, 0xfff8fbff, 0xffdde8f6, 0xff0e1b2a, 0xff42546b,
                     0xffc5d5e8, 0xff1565d8, 0xff0b4db0, 0xffdcebff, 0xffe1ebf8, 0xff4c8ff0, 0xff7ec4f8),
             new Colors(0xff08101c, 0xff111c2e, 0xff18263d, 0xfff2f7ff, 0xff9eb4d0,
@@ -116,7 +116,7 @@ public enum UiPreset {
 
     public static UiPreset fromId(String id) {
         for (UiPreset p : values()) if (p.id.equals(id)) return p;
-        return GROVE;
+        return LIQUID_GLASS;
     }
 
     public String description() { return description; }

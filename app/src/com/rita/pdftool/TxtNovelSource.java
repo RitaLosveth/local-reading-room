@@ -46,14 +46,12 @@ final class TxtNovelSource extends NovelSource {
      * 好几章，把卷当章会切出一堆只有标题、没有正文的空章。卷由
      * {@link #VOLUME_HEAD} 单独认，并作为分隔行带到下一章开头。
      */
-    private static final Pattern CHAPTER_HEAD = Pattern.compile(
-            "^[\\s\\u3000]*第[0-9０-９零一二三四五六七八九十百千万两]{1,10}"
-                    + "(?:章.{0,63}|[节回篇集](?:[\\s\\u3000:：、.．\\-—].{0,62})?)$");
+    private static final Pattern VOLUME_HEAD = Pattern.compile("^" + ChapterOrder.SPACE
+            + ChapterOrder.VOLUME + ".*$");
 
-    /** 卷标题（只当分隔提示，不单独成章；带到下一章开头） */
-    private static final Pattern VOLUME_HEAD = Pattern.compile(
-            "^[\\s\\u3000]*第[0-9０-９零一二三四五六七八九十百千万两]{1,10}卷.*$");
-
+    private final String[] volumeHeads;
+    private final int skippedContents;
+    private final String preview;
     private final String[] titles;
     private final String[] texts;
     private final String book;
@@ -91,9 +89,13 @@ final class TxtNovelSource extends NovelSource {
         String all = decode(raw, raw.length, encoding, true);
         raw = null; // 及时释放原始字节数组，降低大 TXT 峰值内存
 
+        preview = all.substring(0, Math.min(all.length(), 16384));
         Split split = splitChapters(all, chapterRules == null ? NovelChapterRules.defaultCompiled() : chapterRules);
         this.titles = split.titles;
         this.texts = split.texts;
+        this.volumeHeads = split.volumeHeads;
+        this.skippedContents = split.skipped;
+        indexChapters(titles, volumeHeads);
         if (this.texts.length == 0) throw new IOException("文件是空的，没有可读内容");
     }
 
@@ -190,48 +192,54 @@ final class TxtNovelSource extends NovelSource {
         return normalizeNewlines(text).replace('\u00A0', ' ');
     }
 
+    @Override int legacyIndex(int raw, int previousCount) {
+        if (skippedContents > 0 && previousCount == titles.length + skippedContents)
+            raw = Math.max(0, raw - skippedContents);
+        return readingIndex(raw);
+    }
+
+    @Override synchronized void useOriginalOrder(boolean original) {
+        if (originalOrder() != original) cleanedCache = null;
+        super.useOriginalOrder(original);
+    }
+
     synchronized void setCleaner(NovelTextCleaner.Compiled next) {
         this.cleaner = (next != null && next.isActive()) ? next : null;
         this.cleanedCache = null;
     }
 
-    /** 未经净化的原始章节正文（供净化规则编辑实时预览使用）。 */
+    /** A volume heading stays at the start of its volume even when its first two chapters swap. */
     String rawText(int i) {
-        return (i >= 0 && i < texts.length) ? texts[i] : "";
+        if (i < 0 || i >= texts.length) return "";
+        int raw = fileIndex(i);
+        if (raw == i) return texts[i];
+        String body = texts[raw];
+        if (volumeHeads[raw] != null) body = body.substring(volumeHeads[raw].length()).trim();
+        return volumeHeads[i] == null ? body : (volumeHeads[i] + "\n" + body).trim();
     }
 
-    /** 拼接前若干章原始标题与正文样本（上限约 16 KB），供分章规则弹窗实时预览。 */
     String sampleRawForChapterPreview(int maxChars) {
-        StringBuilder sb = new StringBuilder(Math.min(maxChars, 16384));
-        for (int i = 0; i < texts.length && sb.length() < maxChars; i++) {
-            if (i > 0) sb.append('\n');
-            String t = titles[i];
-            if (t != null && !t.isEmpty() && !"前言".equals(t) && !t.startsWith("第 ") ) {
-                sb.append(t).append('\n');
-            }
-            String body = texts[i];
-            if (body != null && !body.isEmpty()) {
-                int remain = maxChars - sb.length();
-                if (remain <= 0) break;
-                if (body.length() <= remain) sb.append(body);
-                else sb.append(body, 0, remain);
-                sb.append('\n');
-            }
-        }
-        return sb.toString();
+        return preview.substring(0, Math.min(preview.length(), Math.max(0, maxChars)));
+    }
+
+    @Override String directoryTitle(int i) {
+        if (volumeHeads[i] == null) return title(i);
+        String header = volumeHeads[i];
+        int end = header.indexOf('\n');
+        return (end < 0 ? header : header.substring(0, end)) + " · " + title(i);
     }
 
     @Override public String title(int i) {
-        return (i >= 0 && i < titles.length) ? titles[i] : "";
+        return (i >= 0 && i < titles.length) ? titles[fileIndex(i)] : "";
     }
 
     @Override public synchronized String text(int i) {
         if (i < 0 || i >= texts.length) return "";
         NovelTextCleaner.Compiled active = this.cleaner;
-        if (active == null || !active.isActive()) return texts[i];
+        if (active == null || !active.isActive()) return rawText(i);
         if (cleanedCache == null) cleanedCache = new String[texts.length];
         if (cleanedCache[i] == null) {
-            cleanedCache[i] = active.clean(texts[i]);
+            cleanedCache[i] = active.clean(rawText(i));
         }
         return cleanedCache[i];
     }
@@ -251,8 +259,18 @@ final class TxtNovelSource extends NovelSource {
     /** 分章结果（纯数据，便于单独测） */
     static final class Split {
         final String[] titles;
-        final String[] texts;
-        Split(List<String> t, List<String> x) {
+        final String[] texts, volumeHeads;
+        final int skipped;
+        Split(List<String> t, List<String> x) { this(t, x, java.util.Collections.emptyMap(), 0); }
+        Split(List<String> t, List<String> x, java.util.Map<Integer, String> volumes, int skip) {
+            skipped = skip;
+            if (skip > 0) {
+                t = t.subList(skip, t.size());
+                x = x.subList(skip, x.size());
+            }
+            volumeHeads = new String[t.size()];
+            for (java.util.Map.Entry<Integer, String> entry : volumes.entrySet())
+                volumeHeads[entry.getKey() - skip] = entry.getValue();
             titles = t.toArray(new String[0]);
             texts = x.toArray(new String[0]);
         }
@@ -285,6 +303,7 @@ final class TxtNovelSource extends NovelSource {
         // 用 indexOf('\n') 游标遍历，避免 all.split("\n", -1) 瞬间分配几十万行 String[]
         StringBuilder cur = new StringBuilder();
         String curTitle = null;
+        java.util.Map<Integer, String> volumes = new java.util.HashMap<>();
         StringBuilder pendingVolume = new StringBuilder();
         boolean sawHead = false;
         Matcher volMatcher = VOLUME_HEAD.matcher("");
@@ -296,8 +315,8 @@ final class TxtNovelSource extends NovelSource {
             int end = nl < 0 ? len : nl;
             // 不分配子串先跳过首尾空白检查长度，绝大多数正文行 > 80 字直接跳过正则
             int s = pos, e = end;
-            while (s < e && all.charAt(s) <= ' ') s++;
-            while (e > s && all.charAt(e - 1) <= ' ') e--;
+            while (s < e && (all.charAt(s) <= ' ' || all.charAt(s) == '\u3000')) s++;
+            while (e > s && (all.charAt(e - 1) <= ' ' || all.charAt(e - 1) == '\u3000')) e--;
             int trimmedLen = e - s;
             boolean matched = false;
             if (trimmedLen > 0 && trimmedLen <= 80) {
@@ -312,6 +331,7 @@ final class TxtNovelSource extends NovelSource {
                     curTitle = SPACE_COLLAPSE.matcher(t).replaceAll(" ");
                     cur.setLength(0);
                     if (pendingVolume.length() > 0) {
+                        volumes.put(titles.size(), pendingVolume.toString().trim());
                         cur.append(pendingVolume);
                         pendingVolume.setLength(0);
                     }
@@ -322,7 +342,8 @@ final class TxtNovelSource extends NovelSource {
                 }
             }
             if (!matched) {
-                cur.append(all, pos, end).append('\n');
+                if (pendingVolume.length() > 0) pendingVolume.append(all, pos, end).append('\n');
+                else cur.append(all, pos, end).append('\n');
             }
             if (nl < 0) break;
             pos = nl + 1;
@@ -332,9 +353,21 @@ final class TxtNovelSource extends NovelSource {
         if (pendingVolume.length() > 0) cur.append('\n').append(pendingVolume);
         titles.add(curTitle);
         texts.add(cur.toString().trim());
-        // Keep chapter indices stable for existing progress; do not discard long chapter tails.
+        return new Split(titles, texts, volumes, duplicateContents(titles, texts));
+    }
 
-        return new Split(titles, texts);
+    // A pasted table of contents otherwise creates a second set of empty chapters.
+    // Only collapse a complete repeated prefix. Never discard a line of body text.
+    private static int duplicateContents(List<String> titles, List<String> texts) {
+        int first = "前言".equals(titles.get(0)) && "目录".equals(texts.get(0)) ? 1 : 0;
+        int end = first;
+        while (end < texts.size() && texts.get(end).isEmpty()) end++;
+        int n = end - first;
+        if (n < 2 || titles.size() - end < n) return 0;
+        for (int i = 0; i < n; i++) {
+            if (!titles.get(first + i).equals(titles.get(end + i)) || texts.get(end + i).isEmpty()) return 0;
+        }
+        return end;
     }
 
     /** 按字数切块（兜底） */

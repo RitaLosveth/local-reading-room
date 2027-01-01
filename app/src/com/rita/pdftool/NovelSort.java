@@ -17,7 +17,7 @@ final class NovelSort {
             } else if (mode == Prefs.NOVEL_SORT_FORMAT) {
                 order = extension(nameA).compareToIgnoreCase(extension(nameB));
             }
-            return order != 0 ? order : Util.naturalCompare(nameA, nameB);
+            return order != 0 ? order : Util.compareNovelNames(nameA, nameB);
         };
     }
 

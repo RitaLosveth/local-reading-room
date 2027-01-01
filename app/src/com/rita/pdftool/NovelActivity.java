@@ -566,14 +566,18 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         // 章号三个来源，优先级从高到低：Bundle（进程被回收后重建）→ Prefs（普通重开）
         // → 0（第一次读）。⚠️ 少了中间那一层就会出现「epub 读到第二章，
         // 杀进程重开却永远回到第一章」——Bundle 只在那一种场景下存在。
-        int ch = startChapter >= 0 ? startChapter : Prefs.getNovelChapterFor(target);
+        Prefs.NovelPosition saved = Prefs.getNovelPosition(target);
+        s.useOriginalOrder(saved != null && saved.orderMode == ChapterOrder.ORIGINAL);
+        int ch = startChapter >= 0 ? startChapter : saved == null ? 0 : saved.chapter;
+        if (startChapter < 0 && saved != null && saved.orderMode == ChapterOrder.LEGACY && !saved.finished) {
+            // Earlier releases persisted the position in file order. Migrate only once.
+            ch = s.legacyIndex(ch, saved.chapters);
+        }
         ch = Math.max(0, Math.min(ch, Math.max(0, s.chapterCount() - 1)));
         view.setChapter(s, ch);
-        // setChapter 会触发 relayout（此时宽高可能已经有值）
-        Prefs.NovelPosition saved = Prefs.getNovelPosition(target);
         readToEnd = saved != null && saved.finished && saved.chapters == s.chapterCount()
                 && saved.chapter == ch;
-        restoreProgress(target, startPage, ratio);
+        restoreProgress(target, startPage, ratio, saved, startChapter < 0);
         // ⚠️ loaded 必须在「恢复到上次进度之后」才置 true。
         // 否则 setChapter → relayout → onPageChanged(0, total) 会先跑一遍
         // savePosition()，把「第 1 屏」盖掉 Prefs 里的旧进度，
@@ -606,12 +610,12 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
      * 停在同一段落的概率很高（{@link NovelTextView#restore}）。
      * 这条写在这里而不是藏着，是因为它确实是限制，不是「应该没问题」。
      */
-    private void restoreProgress(String target, int savedPage, float ratio) {
+    private void restoreProgress(String target, int savedPage, float ratio,
+                                 Prefs.NovelPosition pos, boolean resume) {
         Prefs.Progress pr = Prefs.getProgress(target);
         int page;
         float r;
-        Prefs.NovelPosition pos = Prefs.getNovelPosition(target);
-        if (pos != null && pos.chapter == view.chapter() && pos.character >= 0) {
+        if (pos != null && (resume || pos.chapter == view.chapter()) && pos.character >= 0) {
             if (readToEnd) view.goToChapterEnd();
             else view.seekToPosition(pos.character, pos.illustration);
             return;
@@ -658,7 +662,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                         sameChapter ? view.currentChar() : 0,
                         finished ? 1f : view.chapterFraction(),
                         finished,
-                        sameChapter ? view.currentIllustration() : -1));
+                        sameChapter ? view.currentIllustration() : -1, source.orderMode()));
     }
 
     private void saveReadTime() {
@@ -693,7 +697,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         int displayChapter = finished && count > 0 ? count - 1 : view.chapter();
         int percent = ready ? Prefs.NovelPosition.percentAt(
                 view.chapter(), count, view.chapterFraction(), finished) : -1;
-        ReaderBottomBar.updateProgressLabels(bottomBar, "第 " + (displayChapter + 1) + " / " + count + " 章", percent);
+        ReaderBottomBar.updateProgressLabels(bottomBar, "进度 " + (displayChapter + 1) + " / " + count, percent);
         if (percent == cornerPercent) return;
         cornerPercent = percent;
         if (overallProgress != null) overallProgress.easeTo(Math.max(0, percent) / 100f);
@@ -1027,7 +1031,24 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (!loaded || source == null) return;
         stopAuto();
         NovelSource book = source;
-        ReaderSearch.chapters(this, book, view.chapter(), chapter -> jumpToText(book, chapter, 0));
+        ReaderSearch.chapters(this, book, view.chapter(), chapter -> jumpToText(book, chapter, 0),
+                () -> toggleChapterOrder(book));
+    }
+
+    private void toggleChapterOrder(NovelSource book) {
+        if (!loaded || source != book || !book.canReorder()) return;
+        view.stopMotion();
+        int raw = book.fileIndex(view.chapter());
+        int character = view.currentChar(), illustration = view.currentIllustration();
+        loaded = false;
+        readToEnd = false;
+        book.useOriginalOrder(!book.originalOrder());
+        view.reorderChapters(book, book.readingIndex(raw));
+        view.seekToPosition(character, illustration);
+        loaded = true;
+        savePosition();
+        updateChrome();
+        showToc();
     }
 
     private void searchBook() {

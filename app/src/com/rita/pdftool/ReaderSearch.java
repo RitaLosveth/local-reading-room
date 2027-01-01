@@ -5,7 +5,8 @@ import android.app.AlertDialog;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.View;
-import android.widget.ArrayAdapter;
+import android.widget.BaseAdapter;
+import android.view.ViewGroup;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
@@ -97,45 +98,65 @@ final class ReaderSearch {
         return hits;
     }
 
-    static boolean matchesChapter(String title, int number, String query) {
-        String needle = query.trim().toLowerCase(Locale.ROOT);
-        if (needle.matches("[0-9]+")) {
-            return needle.replaceFirst("^0+(?!$)", "").equals(Integer.toString(number));
-        }
-        return title.toLowerCase(Locale.ROOT).contains(needle);
-    }
-
-    static void chapters(Activity host, NovelSource source, int current, Consumer<Integer> jump) {
+    static void chapters(Activity host, NovelSource source, int current, Consumer<Integer> jump,
+                         Runnable toggleOrder) {
         LinearLayout box = new LinearLayout(host);
         box.setOrientation(LinearLayout.VERTICAL);
-        box.setPadding(Ui.dp(host, 16), 0, Ui.dp(host, 16), 0);
+        int gap = Ui.dp(host, 12);
+        box.setPadding(Ui.dp(host, 16), gap, Ui.dp(host, 16), 0);
         EditText input = new EditText(host);
         input.setSingleLine();
-        input.setHint("搜索章名或输入章节编号");
+        input.setHint("搜索章名或章号");
+        input.setTextColor(Palette.textMain(host));
+        input.setHintTextColor(Palette.textSub(host));
+        input.setTextSize(15);
+        input.setMinHeight(Ui.dp(host, 48));
+        input.setBackground(Palette.isLiquid(host)
+                ? LiquidGlass.surface(host, LiquidGlass.Material.FROSTED, 18)
+                : Ui.rect(Palette.surface(host), gap));
+        input.setPadding(gap, 0, gap, 0);
         box.addView(input, new LinearLayout.LayoutParams(-1, -2));
         ListView list = new ListView(host);
         list.setDividerHeight(0);
+        list.setPadding(0, gap / 2, 0, 0);
         box.addView(list, new LinearLayout.LayoutParams(-1, Math.min(Ui.dp(host, 360),
                 host.getResources().getDisplayMetrics().heightPixels / 2)));
         TextView empty = Ui.text(host, "没有匹配的章节", 14, Palette.textSub(host));
-        empty.setPadding(0, Ui.dp(host, 16), 0, Ui.dp(host, 16));
+        empty.setPadding(0, gap, 0, gap);
         box.addView(empty);
         list.setEmptyView(empty);
         List<Integer> indices = new ArrayList<>();
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(host, android.R.layout.simple_list_item_1);
-        adapter.setNotifyOnChange(false);
+        BaseAdapter adapter = new BaseAdapter() {
+            @Override public int getCount() { return indices.size(); }
+            @Override public Integer getItem(int i) { return indices.get(i); }
+            @Override public long getItemId(int i) { return getItem(i); }
+            @Override public View getView(int i, View recycled, ViewGroup parent) {
+                TextView row = recycled == null ? Ui.text(host, "", 15, Palette.textMain(host))
+                        : (TextView) recycled;
+                int chapter = getItem(i);
+                boolean selected = chapter == current;
+                row.setMinHeight(Ui.dp(host, 50));
+                row.setBackground(selected ? Palette.isLiquid(host)
+                        ? LiquidGlass.surface(host, LiquidGlass.Material.LENS, 16)
+                        : Ui.rect(Palette.tint(host), gap) : null);
+                row.setPadding(gap, gap / 2, gap, gap / 2);
+                row.setTextColor(selected ? Palette.accent(host) : Palette.textMain(host));
+                row.setText((selected ? "当前 · " : "") + source.directoryTitle(chapter));
+                return row;
+            }
+        };
         list.setAdapter(adapter);
         Runnable filter = () -> {
             indices.clear();
-            adapter.clear();
-            String query = input.getText().toString().trim();
+            String query = input.getText().toString().trim().toLowerCase(Locale.ROOT);
+            int number = query.matches("[0-9０-９]+") ? ChapterOrder.parse(query) : -1;
             for (int i = 0; i < source.chapterCount(); i++) {
-                String title = source.title(i);
-                if (matchesChapter(title, i + 1, query)) {
+                if (number >= 0 ? source.chapterNumber(i) == number
+                        : query.isEmpty() || source.directoryTitle(i).toLowerCase(Locale.ROOT).contains(query))
                     indices.add(i);
-                    adapter.add((i == current ? "当前 · " : "") + (i + 1) + "  " + title);
-                }
             }
+            // For books with unnumbered headings, retain the familiar jump by position.
+            if (!source.hasChapterNumbers() && number > 0 && number <= source.chapterCount()) indices.add(number - 1);
             adapter.notifyDataSetChanged();
             list.setSelection(query.isEmpty() ? current : 0);
         };
@@ -147,8 +168,11 @@ final class ReaderSearch {
         });
         box.setFocusableInTouchMode(true);
         box.requestFocus();
-        AlertDialog dialog = AppDialogs.builder(host).setTitle("目录与跳转").setView(box)
-                .setNegativeButton("关闭", null).show();
+        AlertDialog.Builder builder = AppDialogs.builder(host).setTitle("目录 · " + source.chapterCount() + " 章")
+                .setView(box).setNegativeButton("关闭", null);
+        if (source.canReorder()) builder.setNeutralButton(source.originalOrder() ? "按章号排列" : "按原书顺序",
+                (d, which) -> toggleOrder.run());
+        AlertDialog dialog = builder.show();
         list.setOnItemClickListener((parent, row, position, id) -> {
             int chapter = indices.get(position);
             dialog.dismiss();

@@ -35,6 +35,7 @@ javac -encoding UTF-8 -nowarn -d "$OUT" \
       "$SRC/NovelSource.java" \
       "$SRC/NovelTextCleaner.java" \
       "$SRC/NovelChapterRules.java" \
+      "$SRC/ChapterOrder.java" \
       "$SRC/TxtNovelSource.java" \
       "$SCRIPT_DIR/NovelTextCleanerTest.java" \
       "$SCRIPT_DIR/NovelChapterRulesTest.java" \

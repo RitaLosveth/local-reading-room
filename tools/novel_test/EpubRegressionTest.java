@@ -46,6 +46,15 @@ public final class EpubRegressionTest {
         try {
             source = NovelSource.open(file, dir);
             check(shouldOpen && source.chapterCount() == 2 && source.text(0).contains("First chapter"), label);
+            if (label.equals("numbered-spine")) {
+                check(source.canReorder() && "第二章".equals(source.title(0))
+                        && source.text(1).contains("Second chapter"), "chapter title and text reorder together");
+                check(source.illustrations(0).size() == 1 && source.illustrations(1).isEmpty(),
+                        "illustrations follow the reordered chapter");
+                source.useOriginalOrder(true);
+                check("第10章".equals(source.title(0)) && source.illustrations(1).size() == 1,
+                        "restore EPUB spine and original image mapping");
+            }
             if (label.startsWith("nav-") || label.startsWith("ncx-")) {
                 check("Named first".equals(source.title(0)) && "Named second".equals(source.title(1)), label + " titles");
             }
@@ -81,6 +90,25 @@ public final class EpubRegressionTest {
             b.put("OPS/nav.xhtml", "<!DOCTYPE html SYSTEM \"https://example.invalid/no-network.dtd\"><html><body><nav><a href  =  \"one.xhtml\"><span>Named first</span></a>"
                     + "<a href=\"two.xhtml\">Named second</a></nav></body></html>");
             run(dir,"nav-whitespace-inline-text",b,true);
+            b.put("OPS/nav.xhtml", "<html xmlns:epub=\"http://www.idpf.org/2007/ops\"><body>"
+                    + "<nav epub:type=\"page-list\"><a href=\"one.xhtml\">500</a></nav>"
+                    + "<nav epub:type=\"toc\"><a href=\"one.xhtml\">Named first</a>"
+                    + "<a href=\"two.xhtml\">Named second</a></nav></body></html>");
+            run(dir,"nav-ignore-page-numbers",b,true);
+            b.put("OPS/book.opf", b.get("OPS/book.opf").replaceAll("<spine>.*?</spine>", "")
+                    .replace("one.xhtml", "z.xhtml"));
+            b.put("OPS/z.xhtml", b.remove("OPS/one.xhtml"));
+            b.put("OPS/nav.xhtml", b.get("OPS/nav.xhtml").replace("one.xhtml", "z.xhtml"));
+            run(dir,"nav-no-spine",b,true);
+            b=book("=","one.xhtml");
+            b.put("OPS/book.opf", b.get("OPS/book.opf").replace("</manifest>",
+                    "<item id=\"pic\" href=\"pic.jpg\" media-type=\"image/jpeg\"/></manifest>")
+                    .replace("<itemref idref=\"one\"/><itemref idref=\"two\"/>",
+                            "<itemref idref=\"two\"/><itemref idref=\"one\"/>"));
+            b.put("OPS/one.xhtml", "<body><h1>第二章</h1>First chapter.<img src=\"pic.jpg\"/></body>");
+            b.put("OPS/two.xhtml", "<body><h1>第10章</h1>Second chapter.</body>");
+            b.put("OPS/pic.jpg", "image");
+            run(dir, "numbered-spine", b, true);
             b=book("=","one.xhtml");
             b.put("OPS/book.opf", b.get("OPS/book.opf").replace("</manifest>",
                     "<item id=\"ncx\" href=\"toc.ncx\" media-type=\"application/x-dtbncx+xml\"/></manifest>"));

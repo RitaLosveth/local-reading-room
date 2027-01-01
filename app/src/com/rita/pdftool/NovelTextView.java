@@ -245,6 +245,11 @@ public class NovelTextView extends View {
 
     void setListener(Listener l) { this.listener = l; }
 
+    void reorderChapters(NovelSource book, int index) {
+        layouts.evictAll();
+        setChapter(book, index);
+    }
+
     /** 跳章或换书。翻到相邻章时直接复用已经预排的内容。 */
     void setChapter(NovelSource src, int ch) {
         if (source != src) {

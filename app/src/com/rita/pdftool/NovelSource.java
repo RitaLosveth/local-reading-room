@@ -30,8 +30,30 @@ abstract class NovelSource {
     /** 单本 txt 读入上限：超过直接报错，避免把几百 MB 的日志当小说读进来。 */
     static final int MAX_TEXT_BYTES = 32 * 1024 * 1024;
 
+    private ChapterOrder order;
+    private boolean original;
+
+    final void indexChapters(String[] titles, String[] volumeHeads) {
+        order = new ChapterOrder(titles, volumeHeads);
+    }
+
+    int legacyIndex(int raw, int previousCount) { return readingIndex(raw); }
+    final boolean hasChapterNumbers() { return order != null && order.numbered(); }
+    final boolean canReorder() { return order != null && order.differs(); }
+    final boolean originalOrder() { return original; }
+    final int orderMode() { return original ? ChapterOrder.ORIGINAL : ChapterOrder.NUMBERED; }
+    final int fileIndex(int chapter) {
+        return original || order == null ? chapter : order.fileIndex(chapter);
+    }
+    final int readingIndex(int raw) {
+        return original || order == null ? raw : order.readingIndex(raw);
+    }
+    final int chapterNumber(int chapter) { return order == null ? -1 : order.number(fileIndex(chapter)); }
+    void useOriginalOrder(boolean useOriginal) { original = useOriginal; }
+
     /** 章节标题 */
     abstract String title(int chapter);
+    String directoryTitle(int chapter) { return title(chapter); }
 
     /** 章节正文（已去标签、已归一换行），失败返回空串 */
     abstract String text(int chapter);

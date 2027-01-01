@@ -34,14 +34,13 @@ final class WorkspaceView extends LinearLayout {
     private final HomeResumePins resumePins;
     private final SwipePager legacy;
     private final FrameLayout body;
-    private final FrameLayout backdropLayer;
+    private final LiveGlass backdropLayer;
     private final WorkspaceNav nav;
     private final LinearLayout breadcrumb;
     private final RoomAmbience ambience;
     private final boolean liquid;
     private final android.graphics.drawable.Drawable liquidBreadcrumbBg;
     private boolean breadcrumbElevated;
-    private int lastLensL = -1, lastLensT = -1, lastLensR = -1, lastLensB = -1;
     private int navSafeBottom;
     private ScrollView scroll;
     private LinearLayout stack;
@@ -110,7 +109,7 @@ final class WorkspaceView extends LinearLayout {
         breadcrumb.setBackgroundColor(Palette.canvasBg(host));
         addView(breadcrumb, new LayoutParams(-1, -2));
         body = new FrameLayout(host); addView(body, new LayoutParams(-1, 0, 1));
-        backdropLayer = new FrameLayout(host);
+        backdropLayer = new LiveGlass(host);
         body.addView(backdropLayer, new FrameLayout.LayoutParams(-1, -1));
         ambience = new RoomAmbience(host);
         backdropLayer.addView(ambience, new FrameLayout.LayoutParams(-1, -1));
@@ -120,10 +119,11 @@ final class WorkspaceView extends LinearLayout {
         nav.setGravity(Gravity.CENTER_VERTICAL);
         if (liquid) {
             FrameLayout.LayoutParams np = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-            int side = dp(14);
+            int side = Math.min(dp(14), Math.max(0,
+                    (getResources().getDisplayMetrics().widthPixels - dp(304)) / 2));
             np.setMargins(side, 0, side, dp(10));
             body.addView(nav, np);
-            // 液态玻璃模式：底栏悬浮在内容层上方，API 33+ 为背后内容开启真实透镜折射
+            nav.setGlassPressureListener(backdropLayer::setPressedLens);
             nav.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
                 syncLiquidBottomPadding();
                 updateNavBackdropLens();
@@ -232,17 +232,7 @@ final class WorkspaceView extends LinearLayout {
 
     private void updateNavBackdropLens() {
         if (!liquid) return;
-        if (nav.getVisibility() != VISIBLE || nav.getWidth() <= 0 || nav.getHeight() <= 0) {
-            if (lastLensR > lastLensL) {
-                lastLensL = lastLensT = lastLensR = lastLensB = -1;
-                LiquidGlassShader.clearRenderEffect(backdropLayer);
-            }
-            return;
-        }
-        int l = nav.getLeft(), t = nav.getTop(), r = nav.getRight(), b = nav.getBottom();
-        if (l == lastLensL && t == lastLensT && r == lastLensR && b == lastLensB) return;
-        lastLensL = l; lastLensT = t; lastLensR = r; lastLensB = b;
-        LiquidGlassShader.applyBackdropLens(backdropLayer, l, t, r, b, dp(28), dp(6), dp(1.2f), 0.55f);
+        backdropLayer.setLens(nav.getVisibility() == VISIBLE ? nav : null);
     }
     void openLibrary(int kind) {
         host.onWorkspaceNavigated();
@@ -588,7 +578,8 @@ final class WorkspaceView extends LinearLayout {
         if (goBack != null) headerButton(R.drawable.ic_back, "返回", goBack);
         LinearLayout titles = new LinearLayout(host);
         titles.setOrientation(VERTICAL);
-        TextView heading = Ui.title(host, title, goBack == null ? 26 : 22);
+        boolean compact = getResources().getConfiguration().screenWidthDp < 360;
+        TextView heading = Ui.title(host, title, goBack != null ? 22 : compact ? 21 : 26);
         heading.setTypeface(Typeface.DEFAULT_BOLD);
         heading.setMaxLines(2);
         heading.setEllipsize(TextUtils.TruncateAt.END);
@@ -613,8 +604,8 @@ final class WorkspaceView extends LinearLayout {
     }
 
     private void headerButton(int icon, String label, Runnable action) {
-        LayoutParams lp = new LayoutParams(dp(46), dp(46));
-        lp.setMarginStart(dp(4));
+        LayoutParams lp = new LayoutParams(dp(48), dp(48));
+        lp.setMarginStart(dp(3));
         breadcrumb.addView(Ui.iconButton(host, icon, label, action), lp);
     }
 
@@ -1149,8 +1140,9 @@ final class WorkspaceView extends LinearLayout {
                 item.active = !position.finished;
                 item.percent = position.percent();
                 progress = position.label();
-                item.resumeProgress = "第 " + (position.chapter + 1) + " 章"
-                        + (position.finished ? " · 已读" : position.percent() >= 0 ? " · 全书 " + position.percent() + "%" : "");
+                item.resumeProgress = position.finished ? "已读完" : position.chapters > 0
+                        ? "目录进度 " + (position.chapter + 1) + " / " + position.chapters
+                        : "已保存阅读位置";
             }
         } else {
             Prefs.Progress position = Prefs.getProgress(path);
@@ -1346,7 +1338,7 @@ final class WorkspaceView extends LinearLayout {
                 PageMotion.pop(image);
             });
             LayoutParams lp = new LayoutParams(0, -2, 1);
-            lp.setMargins(dp(2), 0, dp(2), 0);
+            if (!liquid) lp.setMargins(dp(2), 0, dp(2), 0);
             nav.addView(item, lp);
         }
     }

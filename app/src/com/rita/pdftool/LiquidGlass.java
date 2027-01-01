@@ -44,6 +44,8 @@ final class LiquidGlass {
     enum Material {
         /** 晶透悬浮层（导航胶囊、控件和预览卡片）。弹窗使用 AppDialogs 的磨砂底色。 */
         CLEAR,
+        /** Floating navigation has text moving underneath. Use a denser tint on unblurred paths. */
+        NAVIGATION,
         /** 主色调着墨玻璃（主按钮、选中标签、强调操作） */
         TINTED,
         /** 磨砂晶透卡片（书架卡、设置分组、输入框） */
@@ -119,7 +121,13 @@ final class LiquidGlass {
 
     private static final class SpringPressListener implements View.OnTouchListener, Choreographer.FrameCallback {
         private View host;
-        private final Spring scale = new Spring(1f, 380f, 0.44f);
+        // GlassFeel.pullGlass: bounded finger travel on compact buttons only. Keep the
+        // view's translation available to page transitions and parent scrollers.
+        private final Spring scale = new Spring(1f, 256f, 0.60f);
+        private final Spring stretchX = new Spring(0f, 380f, .72f);
+        private final Spring stretchY = new Spring(0f, 380f, .72f);
+        private float startX, startY, maxPull;
+        private boolean down;
         private final Spring hot = new Spring(0f, 260f, 0.72f);
         private boolean running;
         private long lastNs;
@@ -133,18 +141,34 @@ final class LiquidGlass {
             switch (e.getActionMasked()) {
                 case MotionEvent.ACTION_DOWN:
                     if (!PageMotion.animatorsEnabled(view.getContext())) return false;
-                    // Liquid Glass 按钮按下时微微膨胀或轻压聚光：小按钮微胀(1.035)，大卡片轻压(0.975)
-                    boolean compact = Math.max(view.getWidth(), view.getHeight()) <= Ui.dp(view.getContext(), 96);
-                    scale.setTarget(compact ? 1.035f : 0.978f);
+                    down = true;
+                    startX = e.getRawX();
+                    startY = e.getRawY();
+                    boolean compact = view.getHeight() <= Ui.dp(view.getContext(), 64);
+                    maxPull = compact ? Math.min(Ui.dp(view.getContext(), 10),
+                            Ui.dp(view.getContext(), 3) + view.getWidth() * .04f) : 0f;
+                    scale.setTarget(compact ? 1.045f : .985f);
                     hot.setTarget(1f);
                     updateDrawableHotspot(view, touchX, touchY, Math.max(0.25f, hot.value));
                     ensureRunning();
                     break;
                 case MotionEvent.ACTION_MOVE:
+                    if (!down) break;
+                    if (maxPull > 0) {
+                        float dx = e.getRawX() - startX, dy = e.getRawY() - startY;
+                        float pull = maxPull * .55f / (maxPull + (float) Math.hypot(dx, dy) * .55f);
+                        stretchX.setTarget(Math.abs(dx) * pull * .5f / Math.max(1, view.getWidth()));
+                        stretchY.setTarget(Math.abs(dy) * pull * .5f / Math.max(1, view.getHeight()));
+                        ensureRunning();
+                    }
                     updateDrawableHotspot(view, touchX, touchY, hot.value);
                     break;
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
+                    if (!down) break;
+                    down = false;
+                    stretchX.setTarget(0f);
+                    stretchY.setTarget(0f);
                     scale.setTarget(1f);
                     hot.setTarget(0f);
                     ensureRunning();
@@ -164,7 +188,17 @@ final class LiquidGlass {
 
         @Override
         public void doFrame(long frameTimeNanos) {
-            if (host == null || !host.isAttachedToWindow()) {
+            if (host == null || !host.isAttachedToWindow() || !PageMotion.animatorsEnabled(host.getContext())) {
+                down = false;
+                scale.snap(1f);
+                hot.snap(0f);
+                stretchX.snap(0f);
+                stretchY.snap(0f);
+                if (host != null) {
+                    host.setScaleX(1f);
+                    host.setScaleY(1f);
+                    updateDrawableHotspot(host, touchX, touchY, 0f);
+                }
                 running = false;
                 return;
             }
@@ -172,13 +206,16 @@ final class LiquidGlass {
             lastNs = frameTimeNanos;
             boolean a = scale.step(dt);
             boolean b = hot.step(dt);
-            host.setScaleX(scale.value);
-            host.setScaleY(scale.value);
+            boolean x = stretchX.step(dt);
+            boolean y = stretchY.step(dt);
+            host.setScaleX(scale.value + stretchX.value);
+            host.setScaleY(scale.value + stretchY.value);
             updateDrawableHotspot(host, touchX, touchY, hot.value);
-            if (a || b) {
+            if (a || b || x || y) {
                 Choreographer.getInstance().postFrameCallback(this);
             } else {
                 running = false;
+                if (down) return;
                 host.setScaleX(1f);
                 host.setScaleY(1f);
                 updateDrawableHotspot(host, touchX, touchY, 0f);
@@ -225,6 +262,14 @@ final class LiquidGlass {
                 bottom = dark ? withAlpha(accent, 0x34) : withAlpha(tintBase, 0x92);
                 refraction = 1.18f;
                 break;
+            case NAVIGATION: {
+                boolean blur = android.os.Build.VERSION.SDK_INT >= 33;
+                top = dark ? withAlpha(lighten(cardBase, .04f), blur ? 0xBC : 0xEC)
+                        : withAlpha(0xFFFFFFFF, blur ? 0xB8 : 0xED);
+                bottom = withAlpha(dark ? cardBase : lighten(surfaceBase, .46f), blur ? 0xAC : 0xE8);
+                refraction = 1.14f;
+                break;
+            }
             case CLEAR:
                 top = dark ? withAlpha(lighten(cardBase, 0.06f), 0xB8) : 0xC2FFFFFF;
                 bottom = dark ? withAlpha(cardBase, 0xA2) : withAlpha(lighten(surfaceBase, 0.62f), 0xA8);

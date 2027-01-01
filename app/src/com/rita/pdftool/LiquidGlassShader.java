@@ -3,10 +3,9 @@ package com.rita.pdftool;
 import android.graphics.Color;
 import android.graphics.Shader;
 import android.os.Build;
-import android.view.View;
 
 /**
- * Android 13+ (API 33+) 原生 AGSL GPU 液态玻璃着色器与背景折射滤镜。
+ * Android 13+ (API 33+) 原生 AGSL GPU 液态玻璃着色器，背景折射见 LiveGlass。
  *
  * <p>严格遵守 minSdk 24 守卫：不导入 API > 24 的类，仅在 {@code Build.VERSION.SDK_INT >= 33/31}
  * 分支内按全限定名延迟加载；任何机型或驱动编译异常都会静默回退到 {@link LiquidGlass} 的
@@ -76,59 +75,7 @@ final class LiquidGlassShader {
             + "    return half4(rgb * alpha, alpha);\n"
             + "}\n";
 
-    /**
-     * 背景实时光学折射 AGSL 着色器（通过 RenderEffect 链接在模糊后的背景内容之上）：
-     * 针对给定屏幕矩形透镜区域（如悬浮底栏、滑动透镜），沿圆角弯月面法线偏移 UV 并引入轻微三色色散，
-     * 使滚过底栏背后的卡片、封面与文字在边缘呈现真实液态弯曲。
-     */
-    private static final String BACKDROP_LENS_AGSL =
-            "uniform shader content;\n"
-            + "uniform float4 uLensRect;\n"
-            + "uniform float uRadius;\n"
-            + "uniform float uRefractPx;\n"
-            + "uniform float uDispersionPx;\n"
-            + "uniform float uBlurMix;\n"
-            + "float sdRoundRect(float2 p, float2 b, float r) {\n"
-            + "    float2 q = abs(p) - b + float2(r);\n"
-            + "    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0) - r;\n"
-            + "}\n"
-            + "half4 main(float2 fragCoord) {\n"
-            + "    float2 bMin = uLensRect.xy;\n"
-            + "    float2 bMax = uLensRect.zw;\n"
-            + "    float2 size = bMax - bMin;\n"
-            + "    if (size.x <= 2.0 || size.y <= 2.0) return content.eval(fragCoord);\n"
-            + "    float2 center = (bMin + bMax) * 0.5;\n"
-            + "    float2 halfSize = size * 0.5;\n"
-            + "    float r = min(uRadius, min(halfSize.x, halfSize.y));\n"
-            + "    float2 p = fragCoord - center;\n"
-            + "    float d = sdRoundRect(p, halfSize, r);\n"
-            + "    if (d >= 1.5) return content.eval(fragCoord);\n"
-            + "    float inside = clamp(1.0 - smoothstep(-1.0, 1.0, d), 0.0, 1.0);\n"
-            + "    float rimBand = max(14.0, min(halfSize.x, halfSize.y) * 0.55);\n"
-            + "    float rim = pow(clamp(1.0 - (-d / rimBand), 0.0, 1.0), 1.9);\n"
-            + "    float2 eps = float2(1.5, 0.0);\n"
-            + "    float2 grad = float2(\n"
-            + "        sdRoundRect(p + eps.xy, halfSize, r) - sdRoundRect(p - eps.xy, halfSize, r),\n"
-            + "        sdRoundRect(p + eps.yx, halfSize, r) - sdRoundRect(p - eps.yx, halfSize, r)\n"
-            + "    );\n"
-            + "    float2 n = grad / max(length(grad), 0.0001);\n"
-            + "    float2 disp = -n * (rim * uRefractPx);\n"
-            + "    float2 zoom = -p * (0.032 * (1.0 - rim) * uBlurMix);\n"
-            + "    float2 basePos = fragCoord + disp + zoom;\n"
-            + "    float2 ca = n * (rim * uDispersionPx);\n"
-            + "    half4 cR = content.eval(basePos + ca);\n"
-            + "    half4 cG = content.eval(basePos);\n"
-            + "    half4 cB = content.eval(basePos - ca);\n"
-            + "    half4 blurTap = (content.eval(basePos + float2(4.0, 3.0)) + content.eval(basePos + float2(-4.0, 3.0))\n"
-            + "        + content.eval(basePos + float2(4.0, -3.0)) + content.eval(basePos + float2(-4.0, -3.0))) * 0.25;\n"
-            + "    half4 caColor = half4(min(cR.r, cG.a), cG.g, min(cB.b, cG.a), cG.a);\n"
-            + "    half4 refracted = mix(caColor, blurTap, half(uBlurMix * 0.52));\n"
-            + "    half4 orig = content.eval(fragCoord);\n"
-            + "    return mix(orig, refracted, half(inside));\n"
-            + "}\n";
-
     private static volatile boolean surfaceFailed;
-    private static volatile boolean backdropFailed;
 
     static boolean supported() {
         return Build.VERSION.SDK_INT >= 33 && !surfaceFailed;
@@ -177,44 +124,5 @@ final class LiquidGlassShader {
         float b = Color.blue(argb) / 255f;
         // api-guard: 33
         shader.setFloatUniform(name, r, g, b, a);
-    }
-
-    /**
-     * 在 API 33+ 上为承载背景内容的 View 施加局部透镜折射 RenderEffect（例如让滚动列表经过悬浮底栏下方时产生真实折射）。
-     * 传 {@code w <= 0 || h <= 0} 时立即清除 RenderEffect，确保静止或切回旧预设时零开销。
-     */
-    static void applyBackdropLens(View backdropView, float left, float top, float right, float bottom,
-                                  float radiusPx, float refractPx, float dispersionPx, float blurMix) {
-        if (backdropView == null || Build.VERSION.SDK_INT < 33 || backdropFailed) return;
-        try {
-            if (right - left <= 2f || bottom - top <= 2f) {
-                // api-guard: 31
-                backdropView.setRenderEffect(null);
-                return;
-            }
-            // api-guard: 33
-            android.graphics.RuntimeShader shader = new android.graphics.RuntimeShader(BACKDROP_LENS_AGSL);
-            shader.setFloatUniform("uLensRect", left, top, right, bottom);
-            shader.setFloatUniform("uRadius", Math.max(0f, radiusPx));
-            shader.setFloatUniform("uRefractPx", refractPx);
-            shader.setFloatUniform("uDispersionPx", dispersionPx);
-            shader.setFloatUniform("uBlurMix", blurMix);
-            // api-guard: 33
-            android.graphics.RenderEffect effect =
-                    android.graphics.RenderEffect.createRuntimeShaderEffect(shader, "content");
-            // api-guard: 31
-            backdropView.setRenderEffect(effect);
-        } catch (Throwable t) {
-            backdropFailed = true;
-            clearRenderEffect(backdropView);
-        }
-    }
-
-    static void clearRenderEffect(View view) {
-        if (view == null || Build.VERSION.SDK_INT < 31) return;
-        try {
-            // api-guard: 31
-            view.setRenderEffect(null);
-        } catch (Throwable ignored) { }
     }
 }

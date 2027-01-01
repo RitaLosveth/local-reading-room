@@ -155,7 +155,6 @@ final class AppDialogs {
         button.setTextSize(13f);
         button.setMinHeight(Ui.dp(c, 48));
         button.setMinimumHeight(Ui.dp(c, 48));
-        button.setPadding(Ui.dp(c, 14), Ui.dp(c, 8), Ui.dp(c, 14), Ui.dp(c, 8));
         if (Palette.isLiquid(c)) {
             LiquidGlass.Material mat = (primary || destructive)
                     ? LiquidGlass.Material.TINTED : LiquidGlass.Material.FROSTED;
@@ -167,5 +166,7 @@ final class AppDialogs {
             button.setBackground(new InsetDrawable(Ui.touch(c, fill, Palette.press(c), 12),
                     Ui.dp(c, 3), Ui.dp(c, 2), Ui.dp(c, 3), Ui.dp(c, 2)));
         }
+        // InsetDrawable replaces the button padding when assigned as the background.
+        button.setPadding(Ui.dp(c, 12), Ui.dp(c, 8), Ui.dp(c, 12), Ui.dp(c, 8));
     }
 }

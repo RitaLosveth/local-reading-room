@@ -77,11 +77,9 @@ final class EpubNovelSource extends NovelSource {
             List<ManifestItem> manifest = parseManifest(packageXml, baseDir);
             checkEncryption(z, manifest);
             List<String> spine = parseSpine(packageXml);
-            List<String> order = resolveOrder(spine, manifest);
+            Map<String, String> tocNames = parseToc(z, manifest);
+            List<String> order = resolveOrder(spine, manifest, tocNames);
             if (order.isEmpty()) throw new IOException("这个 EPUB 没有正文（spine 为空）");
-
-            // NCX / NAV 目录：能解析就用它给章节起名，不能就用文档标题
-            Map<String, String> tocNames = parseToc(z, manifest, baseDir);
 
             Map<String, Boolean> imageTypes = new HashMap<>();
             for (ManifestItem item : manifest) {
@@ -132,6 +130,7 @@ final class EpubNovelSource extends NovelSource {
             if (x.isEmpty()) throw new IOException("EPUB 里没有可读的正文或插图");
             this.titles = t.toArray(new String[0]);
             this.texts = x.toArray(new String[0]);
+            indexChapters(titles, null);
         } catch (IOException e) {
             if (z != null) { try { z.close(); } catch (Throwable ignored2) { } }
             throw e;
@@ -143,11 +142,11 @@ final class EpubNovelSource extends NovelSource {
     }
 
     @Override public String title(int i) {
-        return (i >= 0 && i < titles.length) ? titles[i] : "";
+        return (i >= 0 && i < titles.length) ? titles[fileIndex(i)] : "";
     }
 
     @Override public String text(int i) {
-        return (i >= 0 && i < texts.length) ? texts[i] : "";
+        return (i >= 0 && i < texts.length) ? texts[fileIndex(i)] : "";
     }
 
     private final Object zipLock = new Object();
@@ -155,7 +154,7 @@ final class EpubNovelSource extends NovelSource {
 
     @Override List<Illustration> illustrations(int chapter) {
         return (chapter >= 0 && chapter < chapterImages.size())
-                ? chapterImages.get(chapter) : java.util.Collections.emptyList();
+                ? chapterImages.get(fileIndex(chapter)) : java.util.Collections.emptyList();
     }
 
     @Override byte[] readIllustration(String path) {
@@ -417,7 +416,8 @@ final class EpubNovelSource extends NovelSource {
     }
 
     /** idref → 实际 zip 路径，并过滤掉非文档项（图片/样式） */
-    private List<String> resolveOrder(List<String> spine, List<ManifestItem> manifest) throws IOException {
+    private List<String> resolveOrder(List<String> spine, List<ManifestItem> manifest,
+                                      Map<String, String> toc) throws IOException {
         Map<String, ManifestItem> byId = new HashMap<>();
         for (ManifestItem it : manifest) {
             if (it.id != null) byId.put(it.id, it);
@@ -434,8 +434,17 @@ final class EpubNovelSource extends NovelSource {
         // 仅兼容完全缺少 spine 的旧书；存在的正文引用缺失时必须报错，不能静默漏章。
         if (spine.isEmpty()) {
             List<ManifestItem> docs = new ArrayList<>();
-            for (ManifestItem it : manifest) if (isDocument(it)) docs.add(it);
-            java.util.Collections.sort(docs, (a, b) -> naturalCompare(a.href, b.href));
+            Map<String, Integer> positions = new HashMap<>();
+            for (String path : toc.keySet()) positions.put(path, positions.size());
+            for (ManifestItem it : manifest) {
+                if (isDocument(it) && !hasToken(it.properties, "nav")) docs.add(it);
+            }
+            docs.sort((a, b) -> {
+                int x = positions.getOrDefault(resolveCase(a.href), Integer.MAX_VALUE);
+                int y = positions.getOrDefault(resolveCase(b.href), Integer.MAX_VALUE);
+                return x != y ? Integer.compare(x, y)
+                        : naturalCompare(ChapterOrder.nameKey(a.href), ChapterOrder.nameKey(b.href));
+            });
             for (ManifestItem it : docs) {
                 String real = resolveCase(it.href);
                 if (real == null) throw new IOException("EPUB 正文章节缺失：" + it.href);
@@ -458,14 +467,14 @@ final class EpubNovelSource extends NovelSource {
      * <p>优先 NAV（EPUB3，XHTML 格式的目录页），再 NCX（EPUB2）。
      * 两者都没有就返回空表，调用方回落到文档标题。
      */
-    private Map<String, String> parseToc(ZipFile z, List<ManifestItem> manifest, String baseDir) {
-        Map<String, String> out = new HashMap<>();
+    private Map<String, String> parseToc(ZipFile z, List<ManifestItem> manifest) {
+        Map<String, String> out = new java.util.LinkedHashMap<>();
         String navPath = null;
         String ncxPath = null;
         for (ManifestItem it : manifest) {
             String props = it.properties == null ? "" : it.properties;
             String mt = it.mediaType == null ? "" : it.mediaType.toLowerCase(java.util.Locale.US);
-            if (props.contains("nav") && navPath == null) navPath = resolveCase(it.href);
+            if (hasToken(props, "nav") && navPath == null) navPath = resolveCase(it.href);
             if (mt.contains("dtbncx") && ncxPath == null) ncxPath = resolveCase(it.href);
         }
         if (navPath != null) parseNav(readText(z, navPath), dirOf(navPath), out);
@@ -473,10 +482,28 @@ final class EpubNovelSource extends NovelSource {
         return out;
     }
 
+    private static boolean hasToken(String list, String key) {
+        if (list == null || list.isEmpty()) return false;
+        for (String part : list.split("\\s+")) if (key.equals(part)) return true;
+        return false;
+    }
+
     private void parseNav(String xml, String base, Map<String, String> out) {
         if (xml == null) return;
         try {
-            for (XmlNode link : parseXml(xml).elements("a")) addToc(out, base, link.attr("href"), link.allText());
+            XmlNode doc = parseXml(xml);
+            List<XmlNode> navs = doc.elements("nav");
+            XmlNode toc = navs.isEmpty() ? doc : null;
+            for (XmlNode nav : navs) {
+                if (hasToken(nav.attr("epub:type"), "toc") || hasToken(nav.attr("role"), "doc-toc")) {
+                    toc = nav;
+                    break;
+                }
+                if (toc == null && nav.attr("epub:type").isEmpty() && nav.attr("role").isEmpty()) toc = nav;
+            }
+            // Page-list and landmarks may have links to every chapter with page numbers as labels.
+            if (toc != null) for (XmlNode link : toc.elements("a"))
+                addToc(out, base, link.attr("href"), link.allText());
         } catch (IOException ignored) { /* Optional navigation; chapter headings remain available. */ }
     }
 

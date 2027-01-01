@@ -7,6 +7,9 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.view.Choreographer;
 import android.view.View;
+import android.view.MotionEvent;
+import android.view.ViewConfiguration;
+import java.util.function.Consumer;
 import android.widget.LinearLayout;
 
 /** One moving highlight behind the real, stationary navigation buttons. */
@@ -27,10 +30,15 @@ final class WorkspaceNav extends LinearLayout implements Choreographer.FrameCall
     private ValueAnimator slide;
     private boolean springRunning;
     private long lastFrameNs;
+    private final int touchSlop;
+    private Consumer<Boolean> pressureListener;
+    private float downX, downY;
+    private boolean tracking, dragging, lifted;
 
     WorkspaceNav(Context c) {
         super(c);
         liquid = Palette.isLiquid(c);
+        touchSlop = ViewConfiguration.get(c).getScaledTouchSlop();
         radius = Ui.dp(c, liquid ? 24 : 15);
         divider = Palette.divider(c);
         primary = Palette.primary(c);
@@ -39,7 +47,7 @@ final class WorkspaceNav extends LinearLayout implements Choreographer.FrameCall
         if (liquid) {
             liquidLens = LiquidGlass.surface(c, LiquidGlass.Material.LENS, 24);
             lensSpring = new LiquidGlass.Spring(0f, 300f, 0.58f);
-            setBackground(LiquidGlass.surface(c, LiquidGlass.Material.CLEAR, 28));
+            setBackground(LiquidGlass.surface(c, LiquidGlass.Material.NAVIGATION, 28));
             setElevation(Ui.dp(c, 6));
             setClipToOutline(true);
             setPaddingRelative(Ui.dp(c, 8), Ui.dp(c, 5), Ui.dp(c, 8), Ui.dp(c, 5));
@@ -51,15 +59,95 @@ final class WorkspaceNav extends LinearLayout implements Choreographer.FrameCall
         }
     }
 
+    void setGlassPressureListener(Consumer<Boolean> listener) {
+        pressureListener = listener;
+    }
+
+    // Keep native children in charge of taps, accessibility clicks and keyboard focus.
+    // Intercept only deliberate horizontal drags. Cancellation never navigates.
+    @Override public boolean onInterceptTouchEvent(MotionEvent e) {
+        if (!liquid || selected < 0 || getChildCount() < 2) return super.onInterceptTouchEvent(e);
+        switch (e.getActionMasked()) {
+            case MotionEvent.ACTION_DOWN:
+                downX = e.getX();
+                downY = e.getY();
+                tracking = true;
+                setLifted(true);
+                break;
+            case MotionEvent.ACTION_MOVE:
+                if (!tracking) break;
+                float dx = Math.abs(e.getX() - downX), dy = Math.abs(e.getY() - downY);
+                if (dy > touchSlop && dy > dx) {
+                    tracking = false;
+                    setLifted(false);
+                } else if (dx > touchSlop) {
+                    dragging = true;
+                    stopSpring();
+                    follow(e.getX());
+                    return true;
+                }
+                break;
+            case MotionEvent.ACTION_POINTER_DOWN:
+            case MotionEvent.ACTION_CANCEL:
+            case MotionEvent.ACTION_UP:
+                tracking = false;
+                setLifted(false);
+                break;
+        }
+        return false;
+    }
+
+    @Override public boolean onTouchEvent(MotionEvent e) {
+        if (!dragging) return super.onTouchEvent(e);
+        int action = e.getActionMasked();
+        if (action == MotionEvent.ACTION_MOVE) {
+            follow(e.getX());
+        } else if (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL
+                || action == MotionEvent.ACTION_POINTER_DOWN) {
+            dragging = tracking = false;
+            setLifted(false);
+            if (action == MotionEvent.ACTION_UP && e.getY() >= -touchSlop
+                    && e.getY() < getHeight() + touchSlop) {
+                follow(e.getX());
+                int nearest = Math.round(position);
+                if (nearest != selected) getChildAt(nearest).performClick();
+            }
+            if (!springRunning) select(selected);
+        }
+        return true;
+    }
+
+    private void setLifted(boolean down) {
+        down &= PageMotion.animatorsEnabled(getContext());
+        if (lifted == down) return;
+        lifted = down;
+        applyLensMagnify(position);
+        if (pressureListener != null) pressureListener.accept(down);
+        invalidate();
+    }
+
+    private void follow(float x) {
+        View first = getChildAt(0), last = getChildAt(getChildCount() - 1);
+        float origin = (first.getLeft() + first.getRight()) * .5f;
+        float span = (last.getLeft() + last.getRight()) * .5f - origin;
+        if (span == 0f) return;
+        float next = Math.max(0, Math.min(1, (x - origin) / span)) * (getChildCount() - 1);
+        forward = (next - position) * span > 0;
+        position = next;
+        lensSpring.snap(next);
+        applyLensMagnify(next);
+        invalidate();
+    }
+
     void select(int index) {
-        if (index == selected) return;
+        if (index == selected && (position == index || springRunning)) return;
         int previous = selected;
         selected = index;
         for (int i = 0; i < getChildCount(); i++) getChildAt(i).setSelected(i == index);
         if (slide != null) slide.cancel();
         stopSpring();
         light = 0f;
-        if (previous < 0 || !isLaidOut() || !isShown() || !PageMotion.animatorsEnabled()) {
+        if (previous < 0 || !isLaidOut() || !isShown() || !PageMotion.animatorsEnabled(getContext())) {
             position = index;
             if (lensSpring != null) lensSpring.snap(index);
             applyLensMagnify(index);
@@ -119,11 +207,12 @@ final class WorkspaceNav extends LinearLayout implements Choreographer.FrameCall
     /** 液态放大镜透镜滑过页签时，对靠近透镜中心的按钮产生微妙放大效果。 */
     private void applyLensMagnify(float pos) {
         if (!liquid) return;
+        boolean animate = PageMotion.animatorsEnabled(getContext());
         for (int i = 0; i < getChildCount(); i++) {
             View child = getChildAt(i);
             float dist = Math.abs(i - pos);
             float boost = Math.max(0f, 1f - dist);
-            float scale = 1f + 0.055f * boost * boost;
+            float scale = animate ? 1f + (lifted ? .095f : .045f) * boost * boost : 1f;
             child.setScaleX(scale);
             child.setScaleY(scale);
         }
@@ -150,16 +239,16 @@ final class WorkspaceNav extends LinearLayout implements Choreographer.FrameCall
             float left = mix(a.getLeft(), b.getLeft(), t), right = mix(a.getRight(), b.getRight(), t);
             if (liquid && liquidLens != null) {
                 float vel = lensSpring != null ? Math.min(1f, Math.abs(lensSpring.velocity) * 0.07f) : 0f;
-                float halfW = (right - left) * (0.45f + 0.08f * vel);
+                float halfW = (right - left) * ((lifted ? .51f : .47f) + .07f * vel);
                 float center = (left + right) * 0.5f;
-                float padY = Ui.dp(getContext(), 3) + Ui.dp(getContext(), 2f) * vel;
+                float padY = lifted ? 0f : Ui.dp(getContext(), 2) * (1f + vel);
                 float l = Math.max(getPaddingLeft() + Ui.dp(getContext(), 2), center - halfW);
                 float r = Math.min(getWidth() - getPaddingRight() - Ui.dp(getContext(), 2), center + halfW);
                 bounds.set(l, getPaddingTop() + padY, r, getHeight() - getPaddingBottom() - padY);
                 liquidLens.setBounds(Math.round(bounds.left), Math.round(bounds.top),
                         Math.round(bounds.right), Math.round(bounds.bottom));
                 liquidLens.setHotspotGlow(bounds.width() * (forward ? 0.65f : 0.35f),
-                        bounds.height() * 0.35f, 0.25f + 0.50f * vel);
+                        bounds.height() * 0.35f, lifted ? .85f : .25f + .50f * vel);
                 liquidLens.draw(canvas);
                 if (light > 0f && light < 1f) sheen.draw(canvas, bounds, radius, forward ? light : 1f - light);
             } else {
@@ -185,6 +274,10 @@ final class WorkspaceNav extends LinearLayout implements Choreographer.FrameCall
         stopSpring();
         light = 0f;
         position = selected;
+        tracking = dragging = false;
+        setLifted(false);
+        if (lensSpring != null) lensSpring.snap(selected);
+        applyLensMagnify(selected);
         super.onDetachedFromWindow();
     }
 }

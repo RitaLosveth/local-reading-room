@@ -78,7 +78,11 @@ public final class BackupRoundTripTest {
         Prefs.setComicRecentRaw(Prefs.joinPathList(Collections.singletonList(comic)));
         Prefs.setNovelRecentRaw(Prefs.joinPathList(Collections.singletonList(novel)));
         for (String path : new String[]{pdf, comic, novel}) Prefs.setProgress(path, 3, 10, 0.5f);
-        Prefs.setNovelPosition(novel, Prefs.getProgress(novel), new Prefs.NovelPosition(0, 1, 100, .8f, true));
+        Prefs.setNovelPosition(novel, Prefs.getProgress(novel),
+                new Prefs.NovelPosition(0, 1, 100, .8f, true, 3, ChapterOrder.ORIGINAL));
+        String json = BackupFormat.toJson(Prefs.exportBackup(), "本地阅览室");
+        check(json.contains("\"chapterOrder\": 2") && json.contains("\"illustration\": 3"),
+                "chapter order and illustration are exported together");
         Prefs.toggleFav(Prefs.FAV_SCOPE_COMIC, comic);
         Prefs.clearAllProgress();
         check(Prefs.getRecentRaw().isEmpty() && Prefs.getComicRecentRaw().isEmpty()

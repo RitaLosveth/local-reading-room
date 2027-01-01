@@ -86,9 +86,10 @@ final class NovelChapterRulesDialog {
             TxtNovelSource.Split split = TxtNovelSource.splitChapters(sampleRaw, new NovelChapterRules.Compiled(cfg));
             StringBuilder sb = new StringBuilder();
             sb.append("样本内共切出 ").append(split.titles.length).append(" 章：");
+            ChapterOrder order = new ChapterOrder(split.titles, split.volumeHeads);
             int show = Math.min(split.titles.length, 8);
             for (int i = 0; i < show; i++) {
-                sb.append('\n').append(i + 1).append(". ").append(split.titles[i]);
+                sb.append('\n').append(split.titles[order.fileIndex(i)]);
             }
             if (split.titles.length > show) sb.append("\n…");
             previewBox.setText(sb.toString());
@@ -255,8 +256,9 @@ final class NovelChapterRulesDialog {
             TxtNovelSource.Split split = TxtNovelSource.splitChapters(sampleRaw, new NovelChapterRules.Compiled(probe));
             StringBuilder sb = new StringBuilder();
             sb.append("该正则在样本中切出 ").append(split.titles.length).append(" 段：");
+            ChapterOrder order = new ChapterOrder(split.titles, split.volumeHeads);
             int show = Math.min(split.titles.length, 5);
-            for (int i = 0; i < show; i++) sb.append('\n').append(i + 1).append(". ").append(split.titles[i]);
+            for (int i = 0; i < show; i++) sb.append('\n').append(split.titles[order.fileIndex(i)]);
             previewTv.setText(sb.toString());
         };
         patternInput.addTextChangedListener(new TextWatcher() {

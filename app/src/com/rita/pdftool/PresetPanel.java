@@ -31,11 +31,11 @@ final class PresetPanel extends LinearLayout {
             else paper.add(p);
         }
 
-        addGroupTitle(host, "纸感经典", false);
-        addGrid(host, paper, active);
-
-        addGroupTitle(host, "液态玻璃 · 多套配色", true);
+        addGroupTitle(host, "液态玻璃", false);
         addGrid(host, liquid, active);
+
+        addGroupTitle(host, "纸感经典", true);
+        addGrid(host, paper, active);
 
         LinearLayout sample = new LinearLayout(host);
         sample.setOrientation(VERTICAL);

@@ -157,6 +157,8 @@ public final class BackupFormat {
                   .append(", \"character\": ").append(bp.novel.character)
                   .append(", \"chapterFraction\": ").append(jsonNum(bp.novel.chapterFraction))
                   .append(", \"finished\": ").append(bp.novel.finished);
+                if (bp.novel.orderMode != ChapterOrder.LEGACY)
+                    sb.append(", \"chapterOrder\": ").append(bp.novel.orderMode);
                 if (bp.novel.illustration >= 0) sb.append(", \"illustration\": ").append(bp.novel.illustration);
             }
             if (bp.opened) sb.append(", \"opened\": true");

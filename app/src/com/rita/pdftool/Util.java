@@ -543,6 +543,11 @@ public class Util {
         }
     }
 
+    static int compareNovelNames(String a, String b) {
+        int order = naturalCompare(ChapterOrder.nameKey(a), ChapterOrder.nameKey(b));
+        return order != 0 ? order : naturalCompare(a, b);
+    }
+
     static void sortNovels(List<File> list, int mode) {
         if (list == null || list.size() < 2) return;
         if (mode == Prefs.NOVEL_SORT_TIME) {
@@ -550,17 +555,17 @@ public class Util {
             for (File f : list) keys.put(f, f.lastModified());
             list.sort((a, b) -> {
                 int c = Long.compare(keys.get(b), keys.get(a));
-                return c != 0 ? c : naturalCompare(a.getName(), b.getName());
+                return c != 0 ? c : compareNovelNames(a.getName(), b.getName());
             });
         } else if (mode == Prefs.NOVEL_SORT_FORMAT) {
             list.sort((a, b) -> {
                 String na = a.getName();
                 String nb = b.getName();
                 int c = fileExtension(na).compareToIgnoreCase(fileExtension(nb));
-                return c != 0 ? c : naturalCompare(na, nb);
+                return c != 0 ? c : compareNovelNames(na, nb);
             });
         } else {
-            list.sort((a, b) -> naturalCompare(a.getName(), b.getName()));
+            list.sort((a, b) -> compareNovelNames(a.getName(), b.getName()));
         }
     }
 

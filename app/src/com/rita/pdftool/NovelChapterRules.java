@@ -26,12 +26,14 @@ final class NovelChapterRules {
 
     /** 原有核心中文分章正则（排除「第二天」「第三回合」等正文误判，量词不含「卷」）。 */
     static final Pattern CORE_ZH_CHAPTER = Pattern.compile(
-            "^[\\s\\u3000]*第[0-9０-９零一二三四五六七八九十百千万两]{1,10}"
-                    + "(?:章.{0,63}|[节回篇集](?:[\\s\\u3000:：、.．\\-—].{0,62})?)$");
+            "^" + ChapterOrder.SPACE + "[【\\[]?(?:" + ChapterOrder.VOLUME
+                    + ChapterOrder.SPACE + "[:：、.\\-—]?" + ChapterOrder.SPACE + ")?第"
+                    + ChapterOrder.SPACE + ChapterOrder.NUM + ChapterOrder.SPACE
+                    + "(?:章.{0,63}|[节節回篇集](?:[\\s\\u3000:：、.．\\-—】\\]].{0,62})?)$");
 
     /** 英文常见章节抬头（不区分大小写）。 */
     static final Pattern EN_CHAPTER = Pattern.compile(
-            "^(?:(?:chapter|chap\\.?|part|section|act|book|episode|ep\\.?)[\\s\\u3000]+(?:[0-9]{1,5}|[ivxlcdm]{1,8}|one|two|three|four|five|six|seven|eight|nine|ten)(?:[\\s\\u3000:：.\\-—].{0,60})?|(?:prologue|epilogue|interlude|preface|foreword|afterword)(?:[\\s\\u3000:：.\\-—].{0,60})?)$",
+            "^(?:(?:chapter|chap\\.?|part|section|act|book|episode|ep\\.?)[\\s\\u3000]+(?:[0-9０-９]{1,5}|[ivxlcdm]{1,8}|one|two|three|four|five|six|seven|eight|nine|ten)(?:[\\s\\u3000:：.\\-—].{0,60})?|(?:prologue|epilogue|interlude|preface|foreword|afterword)(?:[\\s\\u3000:：.\\-—].{0,60})?)$",
             Pattern.CASE_INSENSITIVE);
 
     /** 中文常见序幕/尾声/番外独立抬头（要求到行尾、或后接数字/分隔符，避免把普通正文句误切为章节）。 */

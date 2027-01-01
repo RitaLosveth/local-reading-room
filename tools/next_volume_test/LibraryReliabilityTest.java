@@ -93,6 +93,13 @@ public final class LibraryReliabilityTest {
         check(sorted.equals(byName), "小说原有名称排序仍使用自然序");
         sorted.sort(NovelSort.comparator(Prefs.NOVEL_SORT_FORMAT));
         check(sorted.equals(byFormat), "EPUB / TXT 不分扩展名大小写分组，组内按书名自然序");
+        List<File> mixed = Arrays.asList(new File("第十卷 第1章.txt"), new File("第二卷 第１０章.txt"),
+                new File("第２卷 第三章.txt"), new File("第1卷 第十二章.txt"));
+        List<File> expected = Arrays.asList(mixed.get(3), mixed.get(2), mixed.get(1), mixed.get(0));
+        List<File> siblings = new ArrayList<>(mixed);
+        mixed.sort(NovelSort.comparator(Prefs.NOVEL_SORT_NAME));
+        Util.sortNovels(siblings, Prefs.NOVEL_SORT_NAME);
+        check(mixed.equals(expected) && siblings.equals(expected), "书架与接卷统一中文、半角及全角章号");
         File older = new File("A.txt") { @Override public long lastModified() { return 100L; } };
         File newer = new File("Z.epub") { @Override public long lastModified() { return 200L; } };
         check(NovelSort.comparator(Prefs.NOVEL_SORT_TIME).compare(older, newer) > 0,
@@ -257,6 +264,12 @@ public final class LibraryReliabilityTest {
                 "历史四字段存档仍可读");
         check(Prefs.NovelPosition.decode(0, "1,12,0.5,false,broken").character == 12,
                 "损坏的插图序号不丢失正文锚点");
+        Prefs.NovelPosition rawOrder = new Prefs.NovelPosition(1, 3, 15, .2f, false, 2, ChapterOrder.ORIGINAL);
+        Prefs.NovelPosition reopened = Prefs.NovelPosition.decode(1, rawOrder.encode());
+        check(reopened.orderMode == ChapterOrder.ORIGINAL && reopened.illustration == 2
+                && reopened.character == 15, "原书顺序与字符、插图锚点一起保存");
+        check(Prefs.NovelPosition.decode(1, "3,15,0.2,false").orderMode == ChapterOrder.LEGACY,
+                "未带顺序的旧版锚点按原书下标迁移");
         Prefs.NovelPosition earlier = new Prefs.NovelPosition(0, 1, 0, .25f, false, 1);
         check(BackupFormat.isFurther(new BackupFormat.BackupProgress("/images.epub", null, 0, 0, image, false),
                 null, earlier), "同一字符位置后面的插图可以推进备份进度");

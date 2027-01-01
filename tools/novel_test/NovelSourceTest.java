@@ -128,6 +128,43 @@ public class NovelSourceTest {
         ok("中文没乱码", t1.text(0).contains("内容甲"), t1.text(0));
         t1.close();
 
+        String unordered = "序章\n前情\n第一卷 初见\n第１０章 暮色\n甲十\n第 2 章 远帆\n甲二\n第一章 青山\n甲一"
+                + "\n第二卷 新篇\n第十章 夜\n乙十\n第２章 晨\n乙二\n番外\n独立\n第3章 风\n丙三\n第1章 雨\n丙一";
+        Files.write(f1.toPath(), unordered.getBytes("UTF-8"));
+        TxtNovelSource sorted = new TxtNovelSource(f1);
+        eq("分卷、全角数字、空格与番外", 9, sorted.chapterCount());
+        eq("卷内按自然章号排列", "第一章 青山", sorted.title(1));
+        eq("卷头留在卷首", "第一卷 初见\n甲一", sorted.text(1));
+        eq("卷首原来的正文仍跟着章名", "甲十", sorted.text(3));
+        eq("数字搜索匹配章号而不是列表行号", 2, sorted.chapterNumber(2));
+        eq("下一卷重新计数", "第二卷 新篇\n乙二", sorted.text(4));
+        eq("番外不跨段", "番外", sorted.title(6));
+        eq("番外之后独立排序", "丙一", sorted.text(7));
+        eq("旧进度定位到原正文", 3, sorted.readingIndex(1));
+        eq("规则预览保留原始行序", unordered, sorted.sampleRawForChapterPreview(16384));
+        sorted.useOriginalOrder(true);
+        eq("可恢复原书章名", "第１０章 暮色", sorted.title(1));
+        eq("可恢复原书正文", "第一卷 初见\n甲十", sorted.text(1));
+        sorted.close();
+        Files.write(f1.toPath(), "目录\n第一章 春\n第二章 夏\n第一章 春\n柳枝\n第二章 夏\n荷花".getBytes("UTF-8"));
+        TxtNovelSource contents = new TxtNovelSource(f1);
+        eq("只合并完整重复的书前空目录", 2, contents.chapterCount());
+        eq("空目录折叠后旧位置对应原正文", "荷花", contents.text(contents.legacyIndex(4, 5)));
+        contents.close();
+        eq("中文万位", 12034, ChapterOrder.parse("一万两千零三十四"));
+        eq("中文逐位写法", 102, ChapterOrder.parse("一〇二"));
+        eq("超出整数范围的章号跳过", -1, ChapterOrder.parse("9999999999"));
+        ChapterOrder duplicate = new ChapterOrder(new String[]{"第2章", "第1章 上", "第1章 下"}, null);
+        eq("重复章号不打乱上下篇", 0, duplicate.fileIndex(0));
+        TxtNovelSource.Split combined = TxtNovelSource.splitChapters(
+                "第一卷 第2章 乙\n二\n第一卷 第1章 甲\n一\n第二卷 第1章 丙\n三");
+        eq("卷章同行", 3, combined.titles.length);
+        ChapterOrder inline = new ChapterOrder(combined.titles, combined.volumeHeads);
+        eq("卷章同行不跨卷", 1, inline.fileIndex(0));
+        eq("卷章同行第二卷位置", 2, inline.fileIndex(2));
+        ChapterOrder eng = new ChapterOrder(new String[]{"Prologue", "Chapter 10", "Chapter 2", "Afterword"}, null);
+        eq("英文标题按章号排列", 2, eng.fileIndex(1));
+
         System.out.println("=== XHTML → 文本 ===");
         String html = "<html><head><style>p{color:red}</style></head><body>"
                 + "<h1>标题一</h1><p>第一段</p><p>第二&amp;段</p><br/>尾"

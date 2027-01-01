@@ -145,7 +145,7 @@ public class Prefs {
 
     // ---------- 阅读设置 ----------
     /** Only appearance changes; no document, history, font or permission keys are touched. */
-    private static final String DEFAULT_UI_PRESET = "grove";
+    private static final String DEFAULT_UI_PRESET = "liquid_glass";
     public static String getUiPreset() { return sp.getString("ui_preset", DEFAULT_UI_PRESET); }
     public static void setUiPreset(String id) { sp.edit().putString("ui_preset", id).apply(); }
     static void resetAppearance() { sp.edit().remove("ui_preset").remove("auto_night").remove("dark").apply(); }
@@ -546,7 +546,7 @@ public class Prefs {
 
     /** 章内屏号负责兼容旧定位；全书状态另存，不能拿一章的末屏当整本读完。 */
     public static final class NovelPosition {
-        public final int chapter, chapters, character, illustration;
+        public final int chapter, chapters, character, illustration, orderMode;
         public final float chapterFraction;
         public final boolean finished;
 
@@ -557,6 +557,13 @@ public class Prefs {
         // Index within this chapter, not a synthetic display offset or a screen number.
         public NovelPosition(int chapter, int chapters, int character, float fraction, boolean atEnd,
                              int illustration) {
+            this(chapter, chapters, character, fraction, atEnd, illustration, ChapterOrder.LEGACY);
+        }
+
+        NovelPosition(int chapter, int chapters, int character, float fraction, boolean atEnd,
+                      int illustration, int orderMode) {
+            this.orderMode = orderMode == ChapterOrder.ORIGINAL || orderMode == ChapterOrder.NUMBERED
+                    ? orderMode : ChapterOrder.LEGACY;
             this.illustration = character < 0 ? -1 : Math.max(-1, illustration);
             this.chapters = Math.max(0, chapters);
             this.chapter = Math.max(0, this.chapters > 0 ? Math.min(chapter, this.chapters - 1) : chapter);
@@ -577,27 +584,31 @@ public class Prefs {
         String label() {
             if (finished) return "✓ 已读";
             int percent = percent();
-            return percent < 0 ? "读到第 " + (chapter + 1) + " 章" : "全书 " + percent + "%";
+            return percent < 0 ? "已保存阅读位置" : "全书 " + percent + "%";
         }
 
         NovelPosition withoutCompletion() {
-            return new NovelPosition(chapter, chapters, character, chapterFraction, false, illustration);
+            return new NovelPosition(chapter, chapters, character, chapterFraction, false, illustration, orderMode);
         }
 
         String encode() {
             return chapters + "," + character + "," + chapterFraction + "," + finished
-                    + (illustration >= 0 ? "," + illustration : "");
+                    + (illustration >= 0 || orderMode != ChapterOrder.LEGACY ? "," + illustration : "")
+                    + (orderMode != ChapterOrder.LEGACY ? "," + orderMode : "");
         }
 
         static NovelPosition decode(int chapter, String raw) {
             if (raw != null) {
                 String[] parts = raw.split(",", -1);
-                if (parts.length == 4 || parts.length == 5) try {
+                if (parts.length >= 4 && parts.length <= 6) try {
                     int image = -1;
-                    if (parts.length == 5) try { image = Integer.parseInt(parts[4]); }
+                    if (parts.length >= 5) try { image = Integer.parseInt(parts[4]); }
+                    catch (NumberFormatException ignored) { }
+                    int order = ChapterOrder.LEGACY;
+                    if (parts.length == 6) try { order = Integer.parseInt(parts[5]); }
                     catch (NumberFormatException ignored) { }
                     return new NovelPosition(chapter, Integer.parseInt(parts[0]), Integer.parseInt(parts[1]),
-                            Float.parseFloat(parts[2]), Boolean.parseBoolean(parts[3]), image);
+                            Float.parseFloat(parts[2]), Boolean.parseBoolean(parts[3]), image, order);
                 } catch (NumberFormatException ignored) { }
             }
             return new NovelPosition(chapter, 0, -1, 0, false);
@@ -630,7 +641,8 @@ public class Prefs {
         if (path == null) return;
         NovelPosition old = getNovelPosition(path);
         int chapters = old != null && old.chapters > 0 ? old.chapters : 1;
-        NovelPosition done = new NovelPosition(chapters - 1, chapters, -1, 1f, true);
+        NovelPosition done = new NovelPosition(chapters - 1, chapters, -1, 1f, true, -1,
+                old == null ? ChapterOrder.LEGACY : old.orderMode);
         records().mutate(keyOf(path), r -> {
             r.novelChapter = done.chapter;
             r.novelBook = done.encode();
@@ -1663,7 +1675,8 @@ public class Prefs {
                 NovelPosition novel = v >= 2 && Util.isNovelName(path) && e.has("chapter")
                         ? new NovelPosition(e.optInt("chapter", 0), e.optInt("chapters", 0),
                                 e.optInt("character", -1), (float) e.optDouble("chapterFraction", 0),
-                                e.optBoolean("finished", false), v >= 3 ? e.optInt("illustration", -1) : -1) : null;
+                                e.optBoolean("finished", false), v >= 3 ? e.optInt("illustration", -1) : -1,
+                                e.optInt("chapterOrder", ChapterOrder.LEGACY)) : null;
                 long readSec = Math.max(0L, e.optLong("readSeconds", 0));
                 long openTime = Math.max(0L, e.optLong("openTime", 0));
                 b.progresses.add(new BackupFormat.BackupProgress(path, p,

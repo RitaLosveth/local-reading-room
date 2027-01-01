@@ -1,5 +1,12 @@
 # 项目维护与产物保留
 
+## 2027-01-01 · 本地阅览室 v1.28.0（195）
+
+- 继续使用 `com.rita.pdftool` 和原有证书。对比 1.27.0 与本次安装包，签名证书 SHA-256 均为 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`。
+- `dist/本地阅览室-v1.28.0.apk` 共 53,953,277 字节，SHA-256 为 `bb1b68a3d9dbb43eebd77e804242d2df9f5d66d02e275bbb0a11e375042efd6c`。正式版附件名为 `local-reading-room-v1.28.0.apk`。
+- 六套桌面回归、40 项 Rust 测试、构建与界面检查、Java 源码和字节码 API 检查、Android 资源 lint 通过。小说数据层 89 项检查与 EPUB 28 项回归包括分卷重编号、重复空目录、NAV 页码干扰和排序后的正文及插图映射。
+- 在隔离的 Android 15（800×1600）和 Android 11（640×1280，字体 115%，关闭动画）模拟器中用自建样本验证覆盖安装与旧版 TXT 进度迁移。Android 15 另核对横拖底栏、明暗主题、目录数字搜索、原书顺序切换、混合卷号书架和 EPUB 目录跳转。没有在实体手机或 Android 7–9 上实测。
+
 ## 2026-12-25 · 本地阅览室 v1.27.0（194）
 
 本次完成六项功能与架构升级：新增零外部依赖原生 SQLite 按书存储层 `BookRecordStore`（WAL 模式 + 启动内存热缓存 + 自动从旧 `SharedPreferences` 平滑迁移）；从 `PdfView` / `MoreView` 抽离 `PdfPageLayout` 与 `MoreDialogs` 降低单类复杂度；视频播放器新增音频焦点与拔耳机/蓝牙断开自动暂停（`VideoAudioGuard`）、开放从外部文件管理器 `ACTION_VIEW` 打开本地视频，并补齐记忆默认倍速、单集循环与睡前定时停止；智能书库单份及批量删除重复副本支持默认勾选自动合并进度与收藏到保留文件；小说 TXT 新增分章识别扩展与自定义正则规则（`NovelChapterRules` / `NovelChapterRulesDialog`）。

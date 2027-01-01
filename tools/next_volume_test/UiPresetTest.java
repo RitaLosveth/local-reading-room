@@ -16,7 +16,7 @@ public final class UiPresetTest {
     private static double contrast(int a,int b) { double x=luminance(a),y=luminance(b); return (Math.max(x,y)+.05)/(Math.min(x,y)+.05); }
     public static void main(String[] args) throws Exception {
         check(UiPreset.values().length==9,"nine presets: 4 paper + 5 liquid glass");
-        check(UiPreset.fromId(null)==UiPreset.GROVE&&UiPreset.fromId("unknown")==UiPreset.GROVE,"safe default");
+        check(UiPreset.fromId(null)==UiPreset.LIQUID_GLASS&&UiPreset.fromId("unknown")==UiPreset.LIQUID_GLASS,"safe default");
         int liquidCount = 0;
         for (UiPreset p : UiPreset.values()) if (p.isLiquidGlass()) liquidCount++;
         check(liquidCount==5,"five liquid glass variants registered");
@@ -67,7 +67,7 @@ public final class UiPresetTest {
             return null;
         });
         Field field=Prefs.class.getDeclaredField("sp");field.setAccessible(true);field.set(null,sp);
-        check("grove".equals(Prefs.getUiPreset()),"first install default");
+        check("liquid_glass".equals(Prefs.getUiPreset()),"first install default");
         for(UiPreset p:UiPreset.values()) { Prefs.setUiPreset(p.id);check(p.id.equals(Prefs.getUiPreset()),"persist preset");for(String key:before.keySet())check(before.get(key).equals(data.get(key)),"preserve "+key); }
         check(data.size()==before.size()+1,"only one new appearance key");
         System.out.println("PASS UiPresetTest: "+checks+" checks");

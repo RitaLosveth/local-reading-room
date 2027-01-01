@@ -578,6 +578,7 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
             liftLoose(new File(cur.path), data);
             if (folders.isEmpty() && data.isEmpty()) data.addAll(cur.files);
         }
+        folders.sort((a, b) -> Util.compareNovelNames(a.title, b.title));
         data.sort(NovelSort.comparator(sortMode));
     }
 

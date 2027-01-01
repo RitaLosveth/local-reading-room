@@ -143,7 +143,7 @@ final class ResumeCard extends LinearLayout {
         if (scope == Prefs.SCOPE_NOVEL) {
             Prefs.NovelPosition p = Prefs.getNovelPosition(path);
             if (p == null || p.finished) return null;
-            return p.percent() >= 0 ? p.percent() + "%" : "第 " + (p.chapter + 1) + " 章";
+            return p.percent() >= 0 ? p.percent() + "%" : "已保存阅读位置";
         }
         Prefs.Progress p = Prefs.getProgress(path);
         if (p == null || !p.started() || p.finished()) return null;
