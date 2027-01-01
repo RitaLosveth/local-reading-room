@@ -1076,8 +1076,15 @@ final class WorkspaceView extends LinearLayout {
             hideAction = actions.size();
             actions.add("删除当前记录");
         }
+        final int deleteIndex = actions.size();
+        actions.add(ShelfDeletion.ACTION);
         final int markActive = finishedAction, pinIndex = pinAction, hideIndex = hideAction;
         AppDialogs.builder(host).setTitle(item.title).setItems(actions.toArray(new String[0]), (d, which) -> {
+            if (which == deleteIndex) {
+                if (item.video != null) ShelfDeletion.confirmVideo(host, item.video.uri, false);
+                else ShelfDeletion.confirmBook(host, item.kind, item.path);
+                return;
+            }
             if (which == hideIndex) {
                 long openedAt = history != null ? history.openedAt(item.video.uri) : Prefs.getOpenTime(item.path);
                 if (pinned) resumePins.remove(pin, history);

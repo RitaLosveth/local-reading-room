@@ -1,13 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rita.pdftool"
-    android:versionCode="195"
-    android:versionName="1.28.0">
+    android:versionCode="196"
+    android:versionName="1.29.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
-    <!-- Android 11+ 沿用「所有文件访问」。10 及以下仅请求读取权限，
-         智能书库通过文件管理器处理原文件，不增加 WRITE_EXTERNAL_STORAGE。 -->
+    <!-- Android 11+ 沿用「所有文件访问」。旧系统仅在用户确认删除时申请写入。 -->
+    <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" android:maxSdkVersion="29" />
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- Video picture gestures adjust STREAM_MUSIC, not ringtone or system brightness. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />

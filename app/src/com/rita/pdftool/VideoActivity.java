@@ -511,11 +511,11 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override public void onEnd(VideoPlayback session) {
-        if (foreground && current(session)) onCompleted();
+        if (foreground && current(session) && !completed) onCompleted(false);
     }
 
     @Override public void onFailure(VideoPlayback session, VideoPlayback.Failure error) {
-        if (!current(session)) return;
+        if (!current(session) || completed) return;
         if (prepared) { capturePosition(); store(); }
         releasePlayer();
         switch (error) {
@@ -526,7 +526,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         }
     }
 
-    private void onCompleted() {
+    private void onCompleted(boolean manual) {
         pendingSeekSerial = 0;
         completed = true;
         playRequested = false;
@@ -540,6 +540,11 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             sleepDeadlineAt = 0L;
             if (audioGuard != null) audioGuard.abandonFocus();
             Toast.makeText(this, "本集已播完，已按定时暂停播放", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        // 手动拖完只确认本集看完，停在结尾，不抢先切集或循环。
+        if (manual) {
+            if (audioGuard != null) audioGuard.abandonFocus();
             return;
         }
         if (foreground && settings.loopSingle()) {
@@ -750,8 +755,14 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void seek(int to) {
         if (!canSeek()) return;
-        position = Math.max(0, Math.min(to, duration - 1));
-        if (position > 0) watchedToEnd = false;
+        if (VideoCompletion.seekToEnd(to, duration)) {
+            playback.play(false);
+            playback.seek(duration - 1); // 解码器仍只定位到最后一帧
+            onCompleted(true);          // 立即保存，忽略随后到达的旧播放位置
+            return;
+        }
+        position = Math.max(0, to);
+        watchedToEnd = false;
         pendingSeekSerial = playback.seek(position);
         timeline.setProgress(position);
         showTime(position);
@@ -926,6 +937,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void showTime(int shown) {
         String time = VideoHistory.time(shown) + " / " + (duration > 0 ? VideoHistory.time(duration) : "--:--");
+        if (completed && duration > 0) time += " · 100%";
         if (!time.contentEquals(clock.getText())) clock.setText(time);
     }
 

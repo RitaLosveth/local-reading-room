@@ -18,6 +18,23 @@ public final class ReaderRecoveryTest {
             }
         }
         check(ReaderProgress.value(1, .5f, 3, true) == 500, "vertical fractional page");
+        check(ReaderProgress.sliderValue(3, .2f, 5, true, true) == 1000, "short final page ends above last page");
+        check(ReaderProgress.sliderValue(0, .5f, 1, true, false) == 500, "single tall page");
+        check(ReaderProgress.sliderValue(0, .1f, 1, true, true) == 1000, "single page end");
+        check(ReaderProgress.sliderValue(3999, .99f, 4000, true, false) < 1000, "not finished by rounding");
+        for (int count : new int[]{1, 2, 21, 12345}) {
+            check(ReaderProgress.chapter(1000, count) == count - 1
+                    && ReaderProgress.chapterFraction(1000, count) == 1f, "book end " + count);
+            for (int tick = 0; tick < 1000; tick++) {
+                int chapter = ReaderProgress.chapter(tick, count);
+                float fraction = ReaderProgress.chapterFraction(tick, count);
+                check(chapter < count && fraction < 1f
+                        && ReaderProgress.sliderValue(chapter, fraction, count, true, false) == tick,
+                        "novel slider round trip " + tick);
+            }
+        }
+        check(VideoCompletion.seekToEnd(30000, 30000) && !VideoCompletion.seekToEnd(29999, 30000)
+                && !VideoCompletion.seekToEnd(0, 0), "only explicit end completes video");
         check(LocalDocuments.comicMime("application/vnd.comicbook+zip"), "CBZ without extension");
         check(LocalDocuments.comicMime("application/zip; charset=UTF-8"), "ZIP parameters");
         check(!LocalDocuments.comicMime("application/epub+zip"), "EPUB belongs to novels");

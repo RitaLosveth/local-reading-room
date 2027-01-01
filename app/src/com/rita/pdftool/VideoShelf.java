@@ -977,8 +977,13 @@ final class VideoShelf extends LinearLayout {
             if (hasProgress) options.add("重置为未看");
             options.add("文件信息");
             if (ShelfSwipeOrder.isRecent(index)) options.add("移出最近");
+            options.add(ShelfDeletion.ACTION);
             AppDialogs.builder(host).setTitle(item.name).setItems(options.toArray(new String[0]), (dialog, which) -> {
                 String selected = options.get(which);
+                if (ShelfDeletion.ACTION.equals(selected)) {
+                    ShelfDeletion.confirmVideo(host, item.uri, false);
+                    return;
+                }
                 if ("文件信息".equals(selected)) {
                     int duration = item.watched != null && item.watched.duration > 0 ? item.watched.duration
                             : (watched == null ? 0 : watched.duration);

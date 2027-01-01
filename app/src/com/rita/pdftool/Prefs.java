@@ -1349,7 +1349,9 @@ public class Prefs {
         String recent = scope == SCOPE_NOVEL ? "novel_recent" : scope == SCOPE_COMIC ? "comic_recent" : "recent";
         List<String> list = splitPathList(sp.getString(recent, ""));
         if (list.removeAll(removed)) edit.putString(recent, joinPathList(list));
+        if (removed.contains(resumePin(scope))) edit.remove(resumePinKey(scope));
         edit.apply();
+        updateFavorites(scope, removed, false);
         progressSeq++;
     }
 

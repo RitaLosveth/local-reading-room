@@ -467,8 +467,8 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
         items.add("文件信息");
         if (book.isDirectory()) {
             items.add("从书架隐藏（不删原图）");
-            items.add("删除原图…");
         }
+        items.add(book.isDirectory() ? "删除本地原图…" : ShelfDeletion.ACTION);
         AppDialogs.builder(ctx).setTitle(book.getName())
                 .setItems(items.toArray(new String[0]), (d, w) -> {
                     String chosen = items.get(w);
@@ -484,7 +484,8 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                         toast("取消已读标记".equals(chosen) ? "已取消已读标记" : "已重置为未读");
                     } else if ("文件信息".equals(chosen)) ShelfText.fileDetails(ctx, book);
                     else if ("从书架隐藏（不删原图）".equals(chosen)) doExcludeFolder(asFolderGroup(book));
-                    else if ("删除原图…".equals(chosen)) confirmDelete(Collections.singletonList(path));
+                    else if ("删除本地原图…".equals(chosen) || ShelfDeletion.ACTION.equals(chosen))
+                        confirmDelete(Collections.singletonList(path));
                 }).setNegativeButton("取消", null).show();
     }
 
@@ -503,36 +504,49 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
     }
 
     private void confirmDelete(List<String> paths) {
-        if (deleting) return;
+        confirmOriginals((MainActivity) ctx, paths, this::exitSelection);
+    }
+
+    static void confirmOriginals(MainActivity host, List<String> paths, Runnable afterConfirm) {
+        if (deleting) { host.toast("正在删除，请稍后重试"); return; }
         // 先固定目标类型和图片清单，确认后不能把后来下载的图片也删掉。
         new Thread(() -> {
             java.util.Map<String, List<File>> pages = new java.util.HashMap<>();
             for (String path : paths) {
                 File file = new File(path);
                 try {
-                    if (file.isDirectory()) pages.put(path, ImageFolder.list(file));
-                } catch (SecurityException ignored) { }
+                    if (file.isDirectory() && file.getCanonicalFile().equals(file))
+                        pages.put(path, ImageFolder.list(file));
+                } catch (java.io.IOException | SecurityException ignored) { }
             }
-            ui.post(() -> {
-                if (isAttachedToWindow()) showDeleteConfirmation(paths, pages);
+            host.runOnUiThread(() -> {
+                if (!host.isDestroyed() && !host.isFinishing())
+                    showDeleteConfirmation(host, paths, pages, afterConfirm);
             });
         }, "comic-confirm-delete").start();
     }
 
-    private void showDeleteConfirmation(List<String> paths, java.util.Map<String, List<File>> pages) {
+    private static void showDeleteConfirmation(MainActivity host, List<String> paths,
+                                               java.util.Map<String, List<File>> pages, Runnable afterConfirm) {
         if (deleting) return;
-        AppDialogs.builder(ctx)
-                .setTitle("删除 " + paths.size() + " 项漫画的原文件？")
-                .setMessage("压缩包会直接删除。图片漫画只删除该目录内可识别的图片，不删目录、子目录或其他文件。此操作无法撤销。")
+        int images = 0;
+        for (List<File> list : pages.values()) images += list.size();
+        String warning = pages.isEmpty() ? "只删除选中的漫画压缩包。"
+                : "将删除所选目录内的 " + images + " 张原图"
+                + (paths.size() > pages.size() ? "及选中的漫画压缩包" : "")
+                + "。不删除目录、子目录或其他文件。";
+        AppDialogs.builder(host).setTitle("删除本地漫画文件？")
+                .setMessage(ShelfDeletion.describe(paths) + "\n\n" + warning + "此操作无法撤销。")
                 .setNegativeButton("取消", null)
-                .setPositiveButton("删除原文件", (d, w) -> deleteOriginals(paths, pages))
-                .show();
+                .setPositiveButton("删除本地文件", (d, w) -> host.withFileWriteAccess(() ->
+                        deleteOriginals(host, paths, pages, afterConfirm))).show();
     }
 
-    private void deleteOriginals(List<String> paths, java.util.Map<String, List<File>> pages) {
-        if (deleting || scanning) { toast("书库正在更新，请稍后重试"); return; }
+    private static void deleteOriginals(MainActivity host, List<String> paths,
+                                        java.util.Map<String, List<File>> pages, Runnable afterConfirm) {
+        if (deleting || scanning) { host.toast("书库正在更新，请稍后重试"); return; }
         deleting = true;
-        exitSelection();
+        afterConfirm.run();
         new Thread(() -> {
             List<String> removed = new ArrayList<>();
             java.util.Set<String> partial = new java.util.HashSet<>();
@@ -543,26 +557,26 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                     File f = new File(path);
                     try {
                         List<File> originals = pages.get(path);
-                        boolean ok = originals != null ? f.isDirectory() && ImageFolder.deleteOriginals(f, originals)
-                                : f.isFile() && Util.isComicContainerName(f.getName()) && f.delete();
+                        boolean ok = originals != null ? f.isDirectory() && f.getCanonicalFile().equals(f) && ImageFolder.deleteOriginals(f, originals)
+                                : Util.originalFile(f) && Util.isComicContainerName(f.getName()) && f.delete();
                         if (ok && originals != null && ImageFolder.totalImages(f) > 0) ok = false;
                         if (ok) removed.add(path);
                         else if (f.isDirectory()) {
                             partial.add(path);
                             remainingCounts.put(path, ImageFolder.totalImages(f));
                         }
-                    } catch (SecurityException ignored) { }
+                    } catch (java.io.IOException | SecurityException ignored) { }
                 }
                 List<File> curCache = cache;
                 if (!removed.isEmpty() && curCache != null) {
                     java.util.Set<String> gone = new java.util.HashSet<>(removed);
                     savedKeep = new ArrayList<>(curCache);
                     savedKeep.removeIf(f -> gone.contains(f.getAbsolutePath()));
-                    ScanCache.save(ctx.getApplicationContext(), CACHE_KIND, savedKeep);
+                    ScanCache.save(host.getApplicationContext(), CACHE_KIND, savedKeep);
                 }
             } finally {
                 final List<File> finalKeep = savedKeep;
-                ui.post(() -> {
+                host.runOnUiThread(() -> {
                     deleting = false;
                     Prefs.rememberPartialComics(partial, removed);
                     java.util.Map<String, Integer> counts = new java.util.HashMap<>(imageCounts);
@@ -570,17 +584,23 @@ public class ComicView extends ComicBase implements RecentShelfChrome.Source {
                     counts.putAll(remainingCounts);
                     imageCounts = counts;
                     if (!removed.isEmpty()) {
-                        FileStatCache.invalidateAll(removed);
                         if (finalKeep != null) cache = finalKeep;
-                        Prefs.clearDeletedProgress(Prefs.SCOPE_COMIC, new java.util.HashSet<>(removed));
+                        ShelfDeletion.forgetBooks(host, Prefs.SCOPE_COMIC, new java.util.HashSet<>(removed));
                     }
-                    if (isAttachedToWindow()) {
-                        rebuild();
-                        broadcast();
+                    if (!removed.isEmpty() && finalKeep == null) invalidateScan(host);
+                    broadcast();
+                    if (!host.isDestroyed()) {
+                        host.booksDeleted(Prefs.SCOPE_COMIC);
                         int failed = paths.size() - removed.size();
-                        toast("已删除 " + removed.size() + " 项" + (failed == 0 ? ""
+                        host.toast("已删除 " + removed.size() + " 项" + (failed == 0 ? ""
                                 : "；" + failed + " 项未完整删除，已保留记录，请检查文件权限或剩余原图。"));
-                        if (scanAgain) { scanAgain = false; startScan(true, false); }
+                        if (scanAgain) {
+                            scanAgain = false;
+                            for (java.lang.ref.WeakReference<ComicView> ref : LIVE) {
+                                ComicView view = ref.get();
+                                if (view != null && view.isAttachedToWindow()) { view.startScan(true, false); break; }
+                            }
+                        }
                     }
                 });
             }

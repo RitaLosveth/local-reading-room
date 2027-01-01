@@ -1549,12 +1549,13 @@ public class PdfView extends View {
      * 两者必须一致——否则会出现「页码显示 50%，位置却存在第 40 页」这种错位。
      */
     public int getOverallPercent() {
-        return PdfPageLayout.overallPercent(vertical, pageCount, current, contentH, scrollY, scale);
+        return isAtEnd() ? 100 : Math.min(99,
+                PdfPageLayout.overallPercent(vertical, pageCount, current, contentH, scrollY, scale));
     }
 
     /** 跳首页 / 跳末页 */
     public void goFirst() { goPage(0); }
-    public void goLast()  { goPage(pageCount - 1); }
+    public void goLast()  { goPosition(pageCount - 1, 1f); }
 
     /**
      * 打印当前完整位置状态（排查用）。

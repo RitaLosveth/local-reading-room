@@ -686,6 +686,30 @@ final class VideoHistory {
         }
     }
 
+    /** Only after the original was deleted. Removing a recent item alone keeps these references. */
+    void forgetDeleted(Uri uri) {
+        List<Entry> recent = entries(), saved = favorites();
+        java.util.Set<Uri> aliases = new java.util.HashSet<>();
+        aliases.add(uri);
+        for (Entry e : recent) if (same(e.uri, uri)) aliases.add(e.uri);
+        for (Entry e : saved) if (same(e.uri, uri)) aliases.add(e.uri);
+        Entry pinned = homePins.findVideo(uri);
+        if (pinned != null) {
+            aliases.add(pinned.uri);
+            homePins.remove(new HomeResumePins.Pin(HomeResumePins.VIDEO, null, pinned), this);
+        }
+        recent.removeIf(e -> aliases.contains(e.uri));
+        saved.removeIf(e -> aliases.contains(e.uri));
+        SharedPreferences.Editor editor = prefs.edit().putString(KEY, encode(recent))
+                .putString(FAVORITES, encode(saved)).remove(LIB_COUNT).remove(LIB_COUNT_TIME);
+        for (Uri ref : aliases) {
+            removeProgress(editor, ref);
+            editor.remove(openedKey(ref));
+        }
+        editor.apply();
+        for (Uri ref : aliases) releaseGrantIfUnused(ref);
+    }
+
     void remove(Uri uri) { removeFrom(KEY, entries(), uri); }
 
     void removeFavorite(Uri uri) { removeFrom(FAVORITES, favorites(), uri); }

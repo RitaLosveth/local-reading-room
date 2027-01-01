@@ -158,6 +158,22 @@ public class HomeView extends LinearLayout {
         ScanCache.saveAsync(ctx.getApplicationContext(), null, cache);
     }
 
+    static void booksDeleted(Context ctx, Set<String> removed) {
+        if (cache != null) {
+            List<File> remaining = new ArrayList<>(cache);
+            remaining.removeIf(file -> removed.contains(file.getAbsolutePath()));
+            updatePdfCache(ctx, remaining);
+        } else ScanCache.clear(ctx, null);
+        if (scanning) scanAgain = true;
+    }
+
+    void refreshDeletedBooks() {
+        FileListView library = pageCache[ShelfSwipeOrder.LIBRARY];
+        if (library != null && library.browserRef != null && cache != null)
+            library.browserRef.replaceFiles(cache);
+        if (listView != null && listView.mode != MODE_ALL) listView.load();
+    }
+
     /** 重新进入 PDF 板块时核对当前「最近」页的文件是否还在。 */
     void refreshRecent() {
         if (listView != null && listView.mode == MODE_RECENT) listView.refreshRecent();
@@ -579,23 +595,25 @@ public class HomeView extends LinearLayout {
         /** 上次重画收藏页时的原始串（判「有没有变」用） */
         private String renderedFavRaw;
 
-        // ================= 删除（只删记录） =================
+        // ================= 多选操作 =================
 
         /**
          * 多选时的批量操作菜单（1.9.2）。
          *
-         * <p>批量收藏或复制路径。
+         * <p>批量收藏、复制路径或删除本地文件。
          */
         private void showBatchMenu() {
             if (selected.isEmpty()) return;
             final int n = selected.size();
             boolean removing = mode == MODE_FAV;
-            String[] items = {removing ? "取消收藏" : "加入收藏", "复制 " + n + " 个路径"};
+            String[] items = {removing ? "取消收藏" : "加入收藏", "复制 " + n + " 个路径", ShelfDeletion.ACTION};
             AppDialogs.builder(ctx)
                     .setTitle("批量操作")
                     .setItems(items, (d, w) -> {
                         if (w == 0) batchFavorite(removing);
-                        else batchCopyPaths();
+                        else if (w == 1) batchCopyPaths();
+                        else ShelfDeletion.confirmBooks((MainActivity) ctx, Prefs.SCOPE_PDF,
+                                new ArrayList<>(selected), () -> setSelecting(false));
                     })
                     .setNegativeButton("取消", null)
                     .show();
@@ -637,11 +655,14 @@ public class HomeView extends LinearLayout {
                     .setTitle(R.string.multi_delete_title)
                     .setMessage(getResources().getString(R.string.multi_delete_msg, n))
                     .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(R.string.action_del, (d, w) -> doDelete())
+                    .setNeutralButton(ShelfDeletion.ACTION, (d, w) ->
+                            ShelfDeletion.confirmBooks((MainActivity) ctx, Prefs.SCOPE_PDF,
+                                    new ArrayList<>(selected), () -> setSelecting(false)))
+                    .setPositiveButton("只移出记录", (d, w) -> removeSelectedRecords())
                     .show();
         }
 
-        private void doDelete() {
+        private void removeSelectedRecords() {
             List<String> paths = new ArrayList<>(selected);
             removeRecentRecords(paths);
             selected.clear();
@@ -1240,6 +1261,7 @@ public class HomeView extends LinearLayout {
                 // 「删除」二字容易被理解成删文件；这里只动最近记录（1.20.0）
                 items.add(getResources().getString(R.string.action_remove_recent));
             }
+            items.add(ShelfDeletion.ACTION);
             AppDialogs.builder(ctx)
                     .setTitle(Util.displayName(path))
                     .setItems(items.toArray(new String[0]), (d, w) -> {
@@ -1263,6 +1285,8 @@ public class HomeView extends LinearLayout {
                             refresh();
                         } else if ("文件信息".equals(chosen)) {
                             ShelfText.fileDetails(ctx, new File(path));
+                        } else if (ShelfDeletion.ACTION.equals(chosen)) {
+                            ShelfDeletion.confirmBook((MainActivity) ctx, Prefs.SCOPE_PDF, path);
                         } else {
                             removeRecord(path);
                             load();

@@ -929,7 +929,8 @@ public class PdfActivity extends BaseActivity
 
         // 位置没变就别写（SharedPreferences 的 apply 虽然异步落盘，
         // 但每次都构造 Editor + 提交内存变更，滚动时同样没必要）
-        if (page == lastSavedPage && Math.abs(ratio - lastSavedRatio) < 0.005f) return;
+        if (page == lastSavedPage && (ratio == 1f) == (lastSavedRatio == 1f)
+                && Math.abs(ratio - lastSavedRatio) < 0.005f) return;
         lastSavedPage = page;
         lastSavedRatio = ratio;
 
@@ -998,14 +999,19 @@ public class PdfActivity extends BaseActivity
         if (progressBar == null) return;
         progressBar.setOnSeekBarChangeListener(new android.widget.SeekBar.OnSeekBarChangeListener() {
             private int lastDragPage = -1;
+            private boolean lastDragEnd;
             @Override public void onProgressChanged(android.widget.SeekBar s, int value, boolean fromUser) {
                 if (!fromUser) return;                    // 代码设的不算
                 int total = pdfView.getPageCount();
-                if (total <= 1) return;
+                if (total <= 0) return;
                 int page = ReaderProgress.page(value, total);
-                if (page == lastDragPage) return;         // 同页不重复触发 beginJump 与动画
+                boolean end = value == s.getMax();
+                // 末页页首与文档底部是两个目标，即使整本只有一页。
+                if (draggingProgress && page == lastDragPage && end == lastDragEnd && total > 1) return;
                 lastDragPage = page;
-                pdfView.goPage(page);
+                lastDragEnd = end;
+                if (end || total == 1) pdfView.goPosition(page, end ? 1f : value / (float) s.getMax());
+                else pdfView.goPage(page);
                 pageInfo.setText((page + 1) + " / " + total);
                 // 页码抬到手上面去（1.14.5）：底栏那一行正好在指头底下
                 updateDragPill(page, total);
@@ -1026,6 +1032,8 @@ public class PdfActivity extends BaseActivity
                 if (Debug.ON) Debug.log("progressBar: 开始拖动");
             }
             @Override public void onStopTrackingTouch(android.widget.SeekBar s) {
+                // 同一刻度松手不一定有 onProgressChanged。
+                if (s.getProgress() == s.getMax() && !pdfView.isAtEnd()) pdfView.goLast();
                 draggingProgress = false;
                 refreshProgressUi();
                 savePosition();
@@ -1049,7 +1057,7 @@ public class PdfActivity extends BaseActivity
         if (progressBar != null && !draggingProgress) {
             float[] pos = pdfView.getPosition();
             int page = Math.max(0, Math.min(total - 1, (int) pos[0]));
-            progressBar.setProgress(ReaderProgress.value(page, pos[1], total, pdfView.isVertical()));
+            progressBar.setProgress(ReaderProgress.sliderValue(page, pos[1], total, pdfView.isVertical(), pdfView.isAtEnd()));
         }
         int pct = pdfView.getOverallPercent();
         if (overallProgress != null) overallProgress.easeTo(pct / 100f);

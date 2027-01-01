@@ -222,22 +222,45 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar sb, int value, boolean fromUser) {
                 if (!fromUser || suppressProgressCallback) return;
-                int total = view.pageCount();
-                if (total <= 0) return;
-                int p = Math.round(value / 1000f * (total - 1));
-                view.gotoPage(p);
+                if (!loaded || view.chapterCount() <= 0) return;
+                if (draggingProgress) {
+                    // 拖动中只预览，松手后只排版一次目标章节。
+                    int chapter = ReaderProgress.chapter(value, view.chapterCount());
+                    pageInfo.setText("第 " + (chapter + 1) + " / " + view.chapterCount() + " 章");
+                    ReaderBottomBar.updateProgressLabels(bottomBar, "进度 " + (chapter + 1) + " / "
+                            + view.chapterCount(), value / 10);
+                } else seekBook(value);
             }
             @Override public void onStartTrackingTouch(SeekBar sb) {
                 draggingProgress = true;
+                view.stopMotion();
                 ui.removeCallbacks(hideBars);
                 stopAuto();
             }
             @Override public void onStopTrackingTouch(SeekBar sb) {
+                int target = sb.getProgress();
                 draggingProgress = false;
-                savePosition();
+                seekBook(target);
                 scheduleBarHide();
             }
         });
+    }
+
+    private void seekBook(int value) {
+        if (!loaded || source == null || view.chapterCount() <= 0) return;
+        stopAuto();
+        int count = view.chapterCount();
+        int chapter = ReaderProgress.chapter(value, count);
+        readToEnd = false;
+        if (view.chapter() != chapter) view.setChapter(source, chapter);
+        if (value == progress.getMax()) {
+            view.goToChapterEnd();
+            confirmBookFinished();
+        } else {
+            view.seekChapterFraction(ReaderProgress.chapterFraction(value, count));
+        }
+        updateChrome();
+        savePosition();
     }
 
     /** 首屏介绍 + 接着读的提示 */
@@ -684,9 +707,10 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         updateCornerProgress();
         int total = view.pageCount();
         pageInfo.setText((view.page() + 1) + " / " + Math.max(1, total));
+        if (draggingProgress) return;
         suppressProgressCallback = true;
-        progress.setProgress(total <= 1 ? 1000
-                : Math.round(view.page() / (float) (total - 1) * 1000));
+        progress.setProgress(ReaderProgress.sliderValue(view.chapter(), view.chapterFraction(),
+                view.chapterCount(), true, readToEnd && view.isAtEnd()));
         suppressProgressCallback = false;
     }
 

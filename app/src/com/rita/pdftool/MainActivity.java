@@ -38,6 +38,15 @@ public class MainActivity extends BaseActivity {
 
     void checkingLibrary(SmartLibrary check) { activeCheck = check; }
 
+    void booksDeleted(int scope) {
+        if (scope == Prefs.SCOPE_PDF) {
+            HomeView home = findPage(HomeView.class);
+            if (home != null) home.refreshDeletedBooks();
+        }
+        if (workspace != null) workspace.refresh();
+        refreshMorePane();
+    }
+
     void libraryFilesChanged(int kinds) {
         if ((kinds & (1 << LibraryInventory.VIDEO)) != 0) {
             VideoShelf video = findPage(VideoShelf.class);
@@ -93,6 +102,32 @@ public class MainActivity extends BaseActivity {
 
     private static final int PICK_VIDEO = 1008, PICK_VIDEO_TREE = 1009, PICK_VIDEO_RELINK = 1032, PICK_VIDEO_RELINK_TREE = 1033;
     private static final int PICK_DEFAULT_NOVEL_FONT = 1034;
+    private static final int WRITE_FOR_DELETE = 1035, PICK_DELETE_VIDEO = 1036;
+    private Runnable pendingDelete;
+    private Uri pendingDeleteVideo;
+
+    void withFileWriteAccess(Runnable confirmed) {
+        if (android.os.Build.VERSION.SDK_INT >= 30) {
+            if (Util.hasAllFiles(this)) confirmed.run();
+            else {
+                toast("未删除，请授权文件访问后重试");
+                Util.requestScanPermission(this);
+            }
+        } else if (checkSelfPermission(android.Manifest.permission.WRITE_EXTERNAL_STORAGE)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+            confirmed.run();
+        } else {
+            pendingDelete = confirmed;
+            requestPermissions(new String[]{android.Manifest.permission.WRITE_EXTERNAL_STORAGE}, WRITE_FOR_DELETE);
+        }
+    }
+
+    void requestVideoDeleteAccess(Uri target) {
+        pendingDeleteVideo = target;
+        launchPicker(VideoBackup.pickVideo().addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION), PICK_DELETE_VIDEO);
+    }
+
     private NovelStylePanel defaultNovelStyle;
     private boolean appearanceGlow;
     private String videoRelinkKey;
@@ -787,6 +822,14 @@ public class MainActivity extends BaseActivity {
     @Override
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
+        if (req == WRITE_FOR_DELETE) {
+            Runnable action = pendingDelete;
+            pendingDelete = null;
+            if (action != null && res.length > 0 && res[0] == android.content.pm.PackageManager.PERMISSION_GRANTED)
+                action.run();
+            else toast("未取得写入权限，未删除文件");
+            return;
+        }
         if (req == REQ_STORAGE_PERM) {
             // 授权结果会改变「能不能扫描」，重新加载当前页
             //
@@ -1345,6 +1388,17 @@ public class MainActivity extends BaseActivity {
             if (res == RESULT_OK && data != null && data.getData() != null) {
                 readBackupFrom(data.getData());
             }
+            return;
+        }
+        if (req == PICK_DELETE_VIDEO) {
+            Uri expected = pendingDeleteVideo;
+            pendingDeleteVideo = null;
+            if (res != RESULT_OK || data == null || expected == null) return;
+            Uri picked = data.getData();
+            if (picked == null || !VideoHistory.same(expected, picked)
+                    || (data.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION) == 0) {
+                toast("未选中同一视频或没有写入权限，未删除文件");
+            } else ShelfDeletion.confirmVideo(this, picked, true);
             return;
         }
         if (res != RESULT_OK || data == null || data.getData() == null) return;

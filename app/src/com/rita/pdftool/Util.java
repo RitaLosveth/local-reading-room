@@ -415,6 +415,13 @@ public class Util {
         return new ArrayList<>(roots);
     }
 
+    static boolean originalFile(File file) {
+        try {
+            return file.isAbsolute() && file.isFile() && !Prefs.isTransientPath(file.getPath())
+                    && file.getCanonicalFile().equals(file);
+        } catch (java.io.IOException | SecurityException unavailable) { return false; }
+    }
+
     /** 在后台处理用户已逐项确认的普通书籍文件；拒绝目录和其他格式。 */
     static java.util.Set<String> deleteSelectedBooks(List<String> paths, int scope) {
         java.util.Set<String> removed = new java.util.LinkedHashSet<>();
@@ -423,7 +430,7 @@ public class Util {
             if (!(scope == Prefs.SCOPE_PDF ? isPdfName(file.getName())
                     : scope == Prefs.SCOPE_NOVEL && isNovelName(file.getName()))) continue;
             try {
-                if (file.isFile() && file.delete()) removed.add(path);
+                if (originalFile(file) && file.delete()) removed.add(path);
             } catch (SecurityException ignored) { /* 只记录成功的删除 */ }
         }
         return removed;

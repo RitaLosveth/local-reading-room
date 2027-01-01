@@ -186,12 +186,17 @@ public final class BackupRoundTripTest {
             check(Prefs.isRead(pdf.toString()) && Prefs.getProgress(pdf.toString()).finished(),
                     "marking a series as read clears the new badge");
             Prefs.setProgress(other.toString(), 4, 20);
+            Prefs.toggleFav(Prefs.SCOPE_PDF, pdf.toString());
+            Prefs.toggleFav(Prefs.SCOPE_PDF, folder.toString());
+            Prefs.setResumePin(Prefs.SCOPE_PDF, pdf.toString());
             List<String> paths = Arrays.asList(pdf.toString(), other.toString(), folder.toString());
             Set<String> gone = Util.deleteSelectedBooks(paths, Prefs.SCOPE_PDF);
             Prefs.clearDeletedProgress(Prefs.SCOPE_PDF, gone);
             check(gone.equals(Collections.singleton(pdf.toString())) && !Files.exists(pdf)
                     && Files.exists(other) && Files.isDirectory(folder) && Prefs.getProgress(pdf.toString()) == null
                     && Prefs.getProgress(other.toString()).page == 4, "only removed PDF files lose progress");
+            check(!Prefs.isFav(Prefs.SCOPE_PDF, pdf.toString()) && Prefs.isFav(Prefs.SCOPE_PDF, folder.toString())
+                    && Prefs.resumePin(Prefs.SCOPE_PDF).isEmpty(), "only successful originals lose favorite and pin");
             Prefs.setNovelRecentRaw(Prefs.joinPathList(Collections.singletonList(other.toString())));
             gone = Util.deleteSelectedBooks(paths, Prefs.SCOPE_NOVEL);
             Prefs.clearDeletedProgress(Prefs.SCOPE_NOVEL, gone);

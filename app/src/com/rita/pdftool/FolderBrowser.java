@@ -54,7 +54,6 @@ public class FolderBrowser extends FrameLayout {
     private final Set<String> selected = new LinkedHashSet<>();
     /** 多选只列当前范围内的 PDF 文件，不把目录本身当成删除对象。 */
     private List<File> selectionBooks;
-    private boolean deleting;
     private boolean gridMode = Prefs.isPdfAllGrid();
     private boolean autoEnteredRoot;
     private String searchQuery = "";
@@ -163,7 +162,7 @@ public class FolderBrowser extends FrameLayout {
     }
 
     private void enterSelection() {
-        if (selectionBooks != null || deleting) return;
+        if (selectionBooks != null) return;
         List<File> books = expandedSeries != null ? expandedSeries.files
                 : path.isEmpty() ? all : path.get(path.size() - 1).files;
         if (!searchQuery.isEmpty()) books = searchResults();
@@ -215,42 +214,7 @@ public class FolderBrowser extends FrameLayout {
 
     private void confirmDelete() {
         if (selected.isEmpty()) { toast("还没有选中 PDF"); return; }
-        List<String> targets = new ArrayList<>(selected);
-        AppDialogs.builder(ctx)
-                .setTitle("删除 " + targets.size() + " 本 PDF？")
-                .setMessage("只删除选中的 PDF 文件，不会删除文件夹或其中的其他文件。这一步无法撤销。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> deleteBooks(targets))
-                .show();
-    }
-
-    private void deleteBooks(List<String> targets) {
-        if (deleting) return;
-        deleting = true;
-        int epoch = ScanCache.rootEpoch(Prefs.SCOPE_PDF);
-        exitSelection();
-        toast("正在删除所选 PDF…");
-        new Thread(() -> {
-            Set<String> removed = Util.deleteSelectedBooks(targets, Prefs.SCOPE_PDF);
-            ((MainActivity) ctx).runOnUiThread(() -> {
-                deleting = false;
-                Prefs.clearDeletedProgress(Prefs.SCOPE_PDF, removed);
-                FileStatCache.invalidateAll(removed);
-                if (epoch != ScanCache.rootEpoch(Prefs.SCOPE_PDF)) return;
-                if (!isAttachedToWindow()) {
-                    if (!removed.isEmpty()) HomeView.clearCache();
-                    return;
-                }
-                if (!removed.isEmpty()) {
-                    List<File> remaining = new ArrayList<>(all);
-                    remaining.removeIf(f -> removed.contains(f.getAbsolutePath()));
-                    HomeView.updatePdfCache(ctx, remaining);
-                    replaceFiles(remaining);
-                }
-                int failed = targets.size() - removed.size();
-                toast("已删除 " + removed.size() + " 本" + (failed == 0 ? "" : "，失败 " + failed + " 本"));
-            });
-        }, "pdf-delete").start();
+        ShelfDeletion.confirmBooks((MainActivity) ctx, Prefs.SCOPE_PDF, new ArrayList<>(selected), this::exitSelection);
     }
 
     /** 只换数据，不换工具栏；目录消失才回退，搜索词和排布保持原状。 */
@@ -761,6 +725,7 @@ public class FolderBrowser extends FrameLayout {
         if (done || started) items.add(done ? "取消已读标记" : "重置为未读");
         items.add("只显示所在文件夹");
         items.add("文件信息");
+        items.add(ShelfDeletion.ACTION);
         AppDialogs.builder(ctx)
                 .setTitle(Util.displayName(filePath))
                 .setItems(items.toArray(new String[0]), (d, w) -> {
@@ -785,6 +750,8 @@ public class FolderBrowser extends FrameLayout {
                         goToFolderOf(f);
                     } else if ("文件信息".equals(chosen)) {
                         ShelfText.fileDetails(ctx, f);
+                    } else if (ShelfDeletion.ACTION.equals(chosen)) {
+                        ShelfDeletion.confirmBook((MainActivity) ctx, Prefs.SCOPE_PDF, filePath);
                     }
                 })
                 .show();

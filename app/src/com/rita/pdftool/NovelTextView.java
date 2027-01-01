@@ -398,10 +398,19 @@ public class NovelTextView extends View {
                 : scrollY + viewportHeight() >= bodyTop + layout.height - 1f);
     }
 
+    void seekChapterFraction(float fraction) {
+        if (layout == null || source == null) return;
+        seekDisplayChar((int) (clamp01(fraction) * displayLength()));
+    }
+
+    private int displayLength() {
+        return layout.illustrated == null ? source.text(chapter).length() : layout.illustrated.text.length();
+    }
+
     float chapterFraction() {
         if (source == null || layout == null) return 0f;
         if (chapter < chapterCount() - 1 && atChapterEnd()) return 1f;
-        int length = layout.illustrated == null ? source.text(chapter).length() : layout.illustrated.text.length();
+        int length = displayLength();
         return length == 0 ? 0f : clamp01(currentDisplayChar() / (float) length);
     }
 

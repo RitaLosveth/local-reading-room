@@ -4,6 +4,10 @@ package com.rita.pdftool;
 final class VideoCompletion {
     private VideoCompletion() { }
 
+    static boolean seekToEnd(int target, int duration) {
+        return duration > 0 && target >= duration;
+    }
+
     static int percent(int position, int duration, boolean finished) {
         if (finished) return 100;
         return duration <= 0 ? -1 : (int) Math.min(99L, 100L * Math.max(0, position) / duration);

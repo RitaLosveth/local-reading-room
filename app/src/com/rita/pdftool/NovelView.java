@@ -54,7 +54,6 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
     }
 
     private static boolean scanning = false;
-    private boolean deleting;
     private static boolean scanAgain;
     /**
      * 正在跑的这次扫描是不是「后台核对」（1.24.19，与 ComicView 同一套做法）。
@@ -942,10 +941,15 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
         if (done) actions.add("标为在读");
         if (position != null) actions.add("重置为未读");
         actions.add("文件信息");
+        actions.add(ShelfDeletion.ACTION);
         AppDialogs.builder(ctx).setTitle(stripExtName(book.getName()))
                 .setItems(actions.toArray(new String[0]), (d, w) -> {
                     String chosen = actions.get(w);
                     if ("文件信息".equals(chosen)) { ShelfText.fileDetails(ctx, book); return; }
+                    if (ShelfDeletion.ACTION.equals(chosen)) {
+                        ShelfDeletion.confirmBook((MainActivity) ctx, Prefs.SCOPE_NOVEL, path);
+                        return;
+                    }
                     if ("标为已读".equals(chosen)) {
                         Prefs.markNovelFinished(path);
                         rebuild();
@@ -984,7 +988,6 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
      * 「最近」只移出记录，「全部」才真删文件（二次确认）。
      */
     private void onDeleteAction() {
-        if (deleting) { toast("正在删除，请稍后重试"); return; }
         if (selected.isEmpty()) { toast("没有选中项"); return; }
         if (mode == MODE_RECENT) {
             List<String> kept = new ArrayList<>();
@@ -997,43 +1000,21 @@ public class NovelView extends NovelBase implements RecentShelfChrome.Source {
             rebuild();
             return;
         }
-        final List<String> targets = new ArrayList<>(selected);
-        AppDialogs.builder(ctx)
-                .setTitle("删除小说文件")
-                .setMessage("将从手机存储里删除选中的 " + targets.size()
-                        + " 个小说文件，不会删除文件夹或其他文件。这一步无法撤销。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (d, w) -> deleteBooks(targets))
-                .show();
+        ShelfDeletion.confirmBooks((MainActivity) ctx, Prefs.SCOPE_NOVEL, new ArrayList<>(selected), this::exitSelection);
     }
 
-    private void deleteBooks(List<String> targets) {
-        if (deleting) return;
-        deleting = true;
-        int epoch = ScanCache.rootEpoch(Prefs.SCOPE_NOVEL);
-        exitSelection();
-        toast("正在删除所选小说…");
-        new Thread(() -> {
-            java.util.Set<String> removed = Util.deleteSelectedBooks(targets, Prefs.SCOPE_NOVEL);
-            ui.post(() -> {
-                deleting = false;
-                Prefs.clearDeletedProgress(Prefs.SCOPE_NOVEL, removed);
-                FileStatCache.invalidateAll(removed);
-                if (epoch != ScanCache.rootEpoch(Prefs.SCOPE_NOVEL)) return;
-                if (!removed.isEmpty() && cache != null) {
-                    List<File> remaining = new ArrayList<>(cache);
-                    remaining.removeIf(file -> removed.contains(file.getAbsolutePath()));
-                    cache = java.util.Collections.unmodifiableList(remaining);
-                    ScanCache.saveAsync(ctx.getApplicationContext(), CACHE_KIND, remaining);
-                    broadcast();
-                }
-                if (!isAttachedToWindow()) return;
-                int failed = targets.size() - removed.size();
-                toast("已删除 " + removed.size() + " 本" + (failed == 0 ? "" : "，失败 " + failed + " 本"));
-                rebuild();
-                if (scanning) scanAgain = true;
-            });
-        }, "novel-delete").start();
+    static void booksDeleted(Context ctx, java.util.Set<String> removed) {
+        if (cache != null) {
+            List<File> remaining = new ArrayList<>(cache);
+            remaining.removeIf(file -> removed.contains(file.getAbsolutePath()));
+            cache = java.util.Collections.unmodifiableList(remaining);
+            ScanCache.saveAsync(ctx.getApplicationContext(), CACHE_KIND, remaining);
+        } else ScanCache.clear(ctx, CACHE_KIND);
+        if (scanning) scanAgain = true;
+        for (java.lang.ref.WeakReference<NovelView> ref : LIVE) {
+            NovelView view = ref.get();
+            if (view != null && view.isAttachedToWindow()) view.rebuild();
+        }
     }
 
     private void toast(String s) {
