@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     package="com.rita.pdftool"
-    android:versionCode="198"
-    android:versionName="1.31.0">
+    android:versionCode="199"
+    android:versionName="1.32.0">
 
     <uses-sdk android:minSdkVersion="24" android:targetSdkVersion="34" />
 
@@ -11,6 +11,9 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" />
     <!-- Video picture gestures adjust STREAM_MUSIC, not ringtone or system brightness. -->
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" xmlns:tools="http://schemas.android.com/tools" />
 
@@ -38,6 +41,9 @@
              不该被系统自动传到 Google Drive / 厂商云备份。
              这个 App 号称「纯本地」，那备份也一并关掉才名副其实。
              dataExtractionRules 供 Android 12+ 用（见 res/xml/）。 -->
+
+        <service android:name=".VideoListeningService" android:exported="false"
+            android:foregroundServiceType="mediaPlayback" />
 
         <provider
             android:name=".UpdateApkProvider"
@@ -127,6 +133,7 @@
 
         <activity
             android:name=".VideoActivity"
+            android:supportsPictureInPicture="true"
             android:exported="true"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:screenOrientation="sensorLandscape"

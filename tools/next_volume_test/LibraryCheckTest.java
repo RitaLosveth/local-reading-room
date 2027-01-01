@@ -340,6 +340,16 @@ public class LibraryCheckTest {
         return n;
     }
     private static void collections() {
+        SubtitleTrack captions=SubtitleTrack.parse("\ufeff1\r\n00:00:01,100 --> 00:00:03,200\r\n<i>甲</i>\r\n乙\r\n\r\n"
+                + "00:02.10 --> 00:04.00 align:start\n丙\n\n"
+                + "Dialogue: 0,0:00:05.00,0:00:07.50,Default,,0,0,0,,{\\i1}丁,戊\\N己\n");
+        expect(captions.size()==3 && captions.at(1099).isEmpty(),"subtitle baseline");
+        expect(captions.at(1100).equals("甲\n乙") && captions.at(2100).equals("甲\n乙\n丙"),"overlapping SRT/VTT");
+        expect(captions.at(3200).equals("丙") && captions.at(4000).isEmpty(),"cue boundaries");
+        expect(captions.at(7499).equals("丁,戊\n己") && captions.at(7500).isEmpty(),"ASS text");
+        expect(SubtitleTrack.match("片名.mp4","片名.SRT")==2 && SubtitleTrack.match("片名.mkv","片名.zh.ass")==1
+                && SubtitleTrack.match("片名.mkv","片名2.srt")==0,"subtitle matching");
+        expect(SubtitleTrack.parse("00:99.0 --> 00:99.9\nno\n\nx --> y\nbad").size()==0,"invalid cue");
         ShelfSections sections = new ShelfSections();
         expect(sections.position(0)==0 && sections.section(10)==0,"empty shelf index");
         String[] sorted = {"A","ab","1","20","山","山海","a","!"};

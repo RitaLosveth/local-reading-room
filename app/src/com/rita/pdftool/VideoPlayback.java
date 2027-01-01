@@ -152,8 +152,8 @@ final class VideoPlayback {
             if (descriptor == null) throw new FileNotFoundException("No local file descriptor");
             if (cancelled) return;
             // Android's decoder starts common local containers without first initializing VLC.
-            fastPath = "mp4".equals(extension) || "m4v".equals(extension) || "3gp".equals(extension)
-                    || "webm".equals(extension);
+            fastPath = picture != null && ("mp4".equals(extension) || "m4v".equals(extension) || "3gp".equals(extension)
+                    || "webm".equals(extension));
             if (fastPath) {
                 try { openPlatform(); }
                 catch (IOException | RuntimeException e) { fallback(); }
@@ -255,15 +255,17 @@ final class VideoPlayback {
         if (cancelled) return;
         MediaPlayer mp = new MediaPlayer(vlc);
         player = mp;
-        IVLCVout out = mp.getVLCVout();
-        // Supply raw Surfaces, not Views: libVLC must not run its blocking detach from a UI-side surface callback.
-        // https://code.videolan.org/videolan/libvlcjni
-        out.setVideoSurface(picture, null);
-        // With two raw Surfaces this AAR marks both ready on the first attach, then throws on the
-        // second. Use VLC's single-surface path, which composites subtitles into the picture.
-        // https://mailman.videolan.org/pipermail/vlc-commits/2019-December/058517.html
-        out.attachViews((vout, w, h, visibleW, visibleH, sarN, sarD) -> emitAspect(visibleW, visibleH, sarN, sarD));
-        out.setWindowSize(width, height);
+        if (picture != null) {
+            IVLCVout out = mp.getVLCVout();
+            // Supply raw Surfaces, not Views: libVLC must not run its blocking detach from a UI-side surface callback.
+            // https://code.videolan.org/videolan/libvlcjni
+            out.setVideoSurface(picture, null);
+            // With two raw Surfaces this AAR marks both ready on the first attach, then throws on the
+            // second. Use VLC's single-surface path, which composites subtitles into the picture.
+            // https://mailman.videolan.org/pipermail/vlc-commits/2019-December/058517.html
+            out.attachViews((vout, w, h, visibleW, visibleH, sarN, sarD) -> emitAspect(visibleW, visibleH, sarN, sarD));
+            out.setWindowSize(width, height);
+        }
         mp.setEventListener(event -> {
             // The AAR delivers events on the main looper. Return immediately; query state on the worker.
             int type = event.type;
@@ -281,7 +283,8 @@ final class VideoPlayback {
         });
         Media media = new Media(vlc, descriptor);
         try {
-            media.setHWDecoderEnabled(true, false);
+            if (picture == null) media.addOption(":no-video");
+            else media.setHWDecoderEnabled(true, false);
             mp.setMedia(media);
         } finally { media.release(); }
         // LibVLC starts output as soon as play() is called. Waiting for a video track
@@ -302,7 +305,8 @@ final class VideoPlayback {
     private void sample() {
         if (cancelled || waitingForPlay) return;
         try {
-            if (!ready && player != null && player.isPlaying() && player.getVideoTracksCount() > 0
+            if (!ready && player != null && player.isPlaying()
+                    && (picture == null ? player.getAudioTracksCount() : player.getVideoTracksCount()) > 0
                     && (lastPosition == 0 || player.isSeekable() || player.getTime() >= 800)) becomeReady();
             if (!ready && fastPath && SystemClock.uptimeMillis() - openedAt > 3500) fallback();
             if (ready && !ended) publish();

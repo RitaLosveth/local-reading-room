@@ -29,7 +29,7 @@ import android.view.SurfaceView;
 import android.view.SurfaceHolder;
 import com.rita.pdftool.VideoPlayback.Track;
 
-/** 内置播放器；不复制原文件，也不在后台继续播放。 */
+/** 内置播放器。仅在用户明确选择后台听视频时交给音频服务。 */
 public final class VideoActivity extends Activity implements VideoPlayback.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static final int PICK_REPLACEMENT = 7301, PICK_REPLACEMENT_FOLDER = 7302;
@@ -39,6 +39,11 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         return t;
     });
     private FrameLayout root;
+    private VideoCaptions captions;
+    private VideoScrubPreview preview;
+    private boolean inPip, enteringPip, wasPlayingBeforePicker;
+    private Uri pickingCaptionFor;
+    private String captionTitle;
     private SurfaceView surface;
     private TextView titleView, episodeButton, trackButton, recoverButton;
     private TextView[] controlKeys;
@@ -116,7 +121,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         host.startActivity(playIntent(host, uri, parent));
     }
 
-    static Intent playIntent(Activity host, Uri uri, Uri parent) {
+    static Intent playIntent(android.content.Context host, Uri uri, Uri parent) {
         Intent intent = new Intent(host, VideoActivity.class);
         if (VideoHistory.isLocalFile(uri)) {
             // Do not put a file:// URI in Intent data; this non-exported activity opens it itself.
@@ -145,6 +150,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             }
         }
         if (!VideoHistory.isDocument(uri) && !VideoHistory.isLocalFile(uri)) { finish(); return; }
+        VideoListeningService.Handoff listening=VideoListeningService.take(uri);
         history = new VideoHistory(this);
         settings = new VideoPrefs(this);
         audioGuard = new VideoAudioGuard(this, new VideoAudioGuard.Callbacks() {
@@ -192,6 +198,17 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         position = state != null ? state.getInt("position") : old != null && settings.resume() ? old.position : 0;
         watchedToEnd = state != null ? state.getBoolean("watchedToEnd") : old != null && old.finished;
         autoplay = state == null ? settings.autoplay() : state.getBoolean("playing");
+        if (listening!=null) {
+            position=listening.position;
+            autoplay=listening.playing;
+            watchedToEnd=false;
+            if (listening.deadline>0) {
+                long left=Math.max(0,listening.deadline-android.os.SystemClock.elapsedRealtime());
+                sleepMode=(int)Math.max(1,(left+59999)/60000);
+                sleepDeadlineAt=android.os.SystemClock.uptimeMillis()+left;
+                ui.postDelayed(sleepStop,left);
+            }
+        }
         speedIndex = state != null
                 ? Math.max(0, Math.min(SPEEDS.length - 1, state.getInt("speedIndex", settings.speedIndex())))
                 : settings.speedIndex();
@@ -223,6 +240,12 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         surface.setContentDescription("视频画面");
         frame.addView(surface, new FrameLayout.LayoutParams(-1, -1, Gravity.CENTER));
         watchSurface();
+        captions = new VideoCaptions(this,frame,this::trackDialog,() -> {
+            if (playback != null && prepared) playback.selectTrack(true,-1);
+        });
+        preview = new VideoScrubPreview(this,frame);
+        captionTitle = title;
+        captions.change(parent,title);
         frame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> fitSurface());
         message = Ui.text(this, "正在加载视频…", 16, Palette.textMain(this));
         message.setGravity(Gravity.CENTER);
@@ -363,6 +386,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
                 if (!fromUser) return;
                 showTime(value);
                 if (!dragging) seek(value);
+                else if (settings.thumbnails()) preview.show(uri,value);
                 scheduleHide(); // 键盘和无障碍也会操作进度。
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {
@@ -371,6 +395,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             }
             @Override public void onStopTrackingTouch(SeekBar bar) {
                 dragging = false;
+                preview.cancel();
                 seek(bar.getProgress());
                 scheduleHide();
             }
@@ -470,6 +495,10 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     @Override public void onTitle(VideoPlayback session, String name) {
         if (!current(session)) return;
         title = name;
+        if (name!=null && !name.equals(captionTitle) && !captions.active()) {
+            captionTitle = name;
+            captions.change(parent,name);
+        }
         titleView.setText(sessionMode.label(name));
     }
 
@@ -511,6 +540,11 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         }
         if (timeline.getMax() != state.duration) timeline.setMax(state.duration);
         duration = state.duration;
+        captions.update(state.position);
+        if (captions.active() && restoreSubtitle && !state.subtitles.isEmpty()) {
+            restoreSubtitle=false;
+            playback.selectTrack(true,-1);
+        }
         applyTrackPreferences(state);
         if (applyEpisodeRules(state)) return;
         updateTrackVisibility();
@@ -539,6 +573,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     private void onCompleted(boolean manual) {
         flushWatchTime(true);
+        captions.update(Integer.MAX_VALUE);
         pendingSeekSerial = 0;
         completed = true;
         playRequested = false;
@@ -617,6 +652,12 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override protected void onPause() {
+        if (!inPip && !enteringPip) pauseSession();
+        super.onPause();
+    }
+
+    private void pauseSession() {
+        if (preview!=null) preview.cancel();
         flushWatchTime(false);
         foreground = false;
         pausedByTransientFocus = false;
@@ -631,7 +672,6 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         if (playback != null) playback.play(false);
         keepScreenOnApplied = false;
         getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        super.onPause();
     }
 
     @Override public void onConfigurationChanged(Configuration newConfig) {
@@ -640,6 +680,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         boolean landscape = newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE;
         if (landscape) getWindow().addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        if (preview!=null) preview.cancel();
         boolean wasVisible = controlsVisible;
         buildChrome(landscape);
         if (duration > 0) timeline.setMax(duration);
@@ -651,6 +692,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override protected void onDestroy() {
+        if (captions!=null) captions.close();
+        if (preview!=null) preview.close();
         ui.removeCallbacksAndMessages(null);
         for (android.app.AlertDialog d : new java.util.ArrayList<>(activeDialogs)) {
             try { if (d != null && d.isShowing()) d.dismiss(); } catch (Throwable ignored) { }
@@ -660,12 +703,14 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override protected void onStop() {
+        if (foreground) pauseSession();
         releasePlayer();
         autoplay = false;
         super.onStop();
     }
 
     private void releasePlayer() {
+        if (preview!=null) preview.cancel();
         flushWatchTime(false);
         if (favoritePulse != null) favoritePulse.stop();
         if (audioGuard != null) audioGuard.abandonFocus();
@@ -1232,6 +1277,16 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
             labels.add("音轨与字幕");
             actions.add(this::trackMenu);
         }
+        labels.add("外挂字幕 · 文件、样式与同步");
+        actions.add(captions::menu);
+        if (prepared && !completed) {
+            labels.add("后台听本集 · 通知可控制");
+            actions.add(this::listen);
+        }
+        if (supportsPip() && prepared) {
+            labels.add("进入画中画");
+            actions.add(this::startPip);
+        }
         labels.add("文件信息");
         actions.add(this::showFileDetails);
         trackDialog(AppDialogs.builder(this).setTitle("播放设置")
@@ -1274,6 +1329,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         loadFolderOptions();
         VideoHistory.Entry entry = history.find(uri);
         title = entry != null ? entry.title : provisionalTitle(uri);
+        captionTitle = title;
+        captions.change(parent,title);
         aspect = 0;
         fitSurface();
         titleView.setText(sessionMode.label(title));
@@ -1319,6 +1376,17 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == VideoCaptions.PICK) {
+            if (uri!=null && uri.equals(pickingCaptionFor)) {
+                autoplay=wasPlayingBeforePicker;
+                if (result==RESULT_OK && data!=null && data.getData()!=null
+                        && "content".equals(data.getData().getScheme())) {
+                    captions.load(data.getData(),"手选字幕",true);
+                }
+            }
+            pickingCaptionFor=null;
+            return;
+        }
         if ((request != PICK_REPLACEMENT && request != PICK_REPLACEMENT_FOLDER)
                 || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri selected = data.getData(), oldUri = uri;
@@ -1420,11 +1488,82 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         trackDialog(AppDialogs.builder(this).setTitle(subtitle ? "字幕" : "音轨")
                 .setSingleChoiceItems(labels, selected, (d, i) -> {
                     if (prepared && current(session)) {
+                        if (subtitle) captions.off();
                         folderOptions.set(subtitle ? "subtitle" : "audio", i);
                         session.selectTrack(subtitle, choices.get(i).id);
                     }
                     d.dismiss();
                 }).setNegativeButton("取消", null).show());
+    }
+
+    void pickCaption(Intent intent) {
+        pickingCaptionFor=uri;
+        wasPlayingBeforePicker=playRequested;
+        startActivityForResult(intent,VideoCaptions.PICK);
+    }
+
+    private void listen() {
+        if (!prepared || completed || playback==null) return;
+        capturePosition();
+        int track=-1;
+        if (playbackState!=null) for (int i=0; i<playbackState.audio.size(); i++)
+            if (playbackState.audio.get(i).id==playbackState.audioTrack) track=i;
+        Intent command=new Intent(this,VideoListeningService.class).setAction("listen")
+                .putExtra("source",uri.toString()).putExtra("name",title)
+                .putExtra("dir",parent==null ? null : parent.toString())
+                .putExtra("at",position).putExtra("duration",duration)
+                .putExtra("audio",track).putExtra("speed",SPEEDS[speedIndex])
+                .putExtra("save",retainHistory).putExtra(ReadingSession.EXTRA,sessionMode.temporary);
+        if (VideoHistory.isDocument(uri)) command.setData(uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        if (sleepMode>0) command.putExtra("deadline",android.os.SystemClock.elapsedRealtime()
+                + Math.max(0,sleepDeadlineAt-android.os.SystemClock.uptimeMillis()));
+        try {
+            if (android.os.Build.VERSION.SDK_INT>=26) { // api-guard: 26
+                startForegroundService(command);
+            } else startService(command);
+        } catch (RuntimeException denied) {
+            Toast.makeText(this,"系统不允许启动后台音频",Toast.LENGTH_SHORT).show();
+            return;
+        }
+        store();
+        releasePlayer();
+        finish();
+    }
+
+    private boolean supportsPip() {
+        return android.os.Build.VERSION.SDK_INT >= 26
+                && getPackageManager().hasSystemFeature("android.software.picture_in_picture");
+    }
+
+    private void startPip() {
+        if (android.os.Build.VERSION.SDK_INT >= 26) { // api-guard: 26
+            enteringPip=true;
+            setChrome(false);
+            try {
+                android.app.PictureInPictureParams.Builder options = new android.app.PictureInPictureParams.Builder();
+                if (aspect>0) options.setAspectRatio(new android.util.Rational(
+                        (int)(1000*Math.max(.43,Math.min(2.38,aspect))),1000));
+                if (enterPictureInPictureMode(options.build())) return;
+            } catch (IllegalStateException | IllegalArgumentException | SecurityException ignored) { }
+            enteringPip=false;
+            setChrome(true);
+            Toast.makeText(this,"无法进入画中画，请检查系统授权", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override public void onPictureInPictureModeChanged(boolean small, Configuration config) {
+        if (android.os.Build.VERSION.SDK_INT >= 26) { // api-guard: 26
+            super.onPictureInPictureModeChanged(small,config);
+        }
+        enteringPip=false;
+        inPip=small;
+        if (root==null) return;
+        captions.style(small);
+        unlock.setVisibility(locked && !small ? View.VISIBLE : View.GONE);
+        setChrome(!small);
+        if (small) {
+            for (android.app.AlertDialog dialog:new java.util.ArrayList<>(activeDialogs)) dialog.dismiss();
+        }
     }
 
     private void trackDialog(android.app.AlertDialog dialog) {
@@ -1442,12 +1581,12 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         locked = value;
         updateEpisodeButtons();
         if (value) swipeControls.cancel();
-        unlock.setVisibility(value ? View.VISIBLE : View.GONE);
+        unlock.setVisibility(value && !inPip && !enteringPip ? View.VISIBLE : View.GONE);
         setChrome(!value);
     }
 
     private void setChrome(boolean visible) {
-        controlsVisible = visible && !locked;
+        controlsVisible = visible && !locked && !inPip && !enteringPip;
         animateControls(topBar, -8);
         animateControls(bottomBar, 8);
         scheduleHide();

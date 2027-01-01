@@ -276,6 +276,34 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('home_resume_hidden', pins)
         self.assertIn('lastOpened <= entry.hiddenAt', pins)
 
+    def test_external_captions_and_keyframes_guard_late_results(self):
+        captions = self.read('VideoCaptions')
+        self.assertIn('if (!valid(token)) return;', captions)
+        self.assertIn('data.size()+n>4*1024*1024', captions)
+        scrub = self.read('VideoScrubPreview')
+        self.assertIn('if (token!=generation) return;', scrub)
+        self.assertIn('if (target!=ms)', scrub)
+        video = self.read('VideoActivity')
+        self.assertIn('preview.cancel()', self.method(video, 'onStopTrackingTouch'))
+        self.assertIn('captions.close()', self.method(video, 'onDestroy'))
+
+    def test_audio_is_explicit_private_and_keeps_temporary_mode(self):
+        manifest = ET.parse(ROOT / 'app/AndroidManifest.xml')
+        attr = '{http://schemas.android.com/apk/res/android}'
+        service = next(s for s in manifest.iter('service') if s.get(attr+'name')=='.VideoListeningService')
+        self.assertEqual(service.get(attr+'exported'), 'false')
+        self.assertEqual(service.get(attr+'foregroundServiceType'), 'mediaPlayback')
+        reader = self.read('VideoActivity')
+        self.assertIn('if (!inPip && !enteringPip) pauseSession()', self.method(reader,'onPause'))
+        self.assertNotIn('startForegroundService', self.method(reader,'onPause'))
+        audio = self.read('VideoListeningService')
+        self.assertIn('save=!temporary &&',audio)
+        self.assertIn('if (!temporary && (elapsed>=1000 || done))',audio)
+        self.assertIn('onAudioBecomingNoisy() { control(false,false); }',audio)
+        self.assertIn('return START_NOT_STICKY;',audio)
+        self.assertIn('guard.unregisterNoisyReceiver()',audio)
+        self.assertIn('wake.release()',audio)
+
     def test_video_seek_uses_fast_keyframe_and_serial_tracking(self):
         playback = self.read('VideoPlayback')
         self.assertIn('MediaPlayer.SEEK_CLOSEST_SYNC', playback)

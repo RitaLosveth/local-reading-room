@@ -41,6 +41,11 @@ final class VideoDirectory {
 
     static List<Child> children(Context context, Uri parent, Map<String, String> blocked,
                                 BooleanSupplier cancelled) throws IOException {
+        return children(context,parent,blocked,cancelled,null);
+    }
+
+    static List<Child> children(Context context, Uri parent, Map<String, String> blocked,
+                                BooleanSupplier cancelled, String subtitleFor) throws IOException {
         List<Child> children = new ArrayList<>();
         if (VideoFolderBlocks.blocks(parent, blocked)) return children;
         if (VideoHistory.isLocalFile(parent)) {
@@ -52,7 +57,8 @@ final class VideoDirectory {
                 String name = file.getName();
                 if (name.startsWith(".")) continue;
                 boolean dir = file.isDirectory();
-                if (!dir && !VideoFormats.accepts(name, null)) continue;
+                if (subtitleFor != null ? dir || SubtitleTrack.match(subtitleFor,name)==0
+                        : !dir && !VideoFormats.accepts(name, null)) continue;
                 Uri child = Uri.fromFile(file);
                 if (dir ? VideoFolderBlocks.blocks(child, blocked) : !file.isFile()) continue;
                 if (!file.getCanonicalFile().equals(file.getAbsoluteFile())) continue;
@@ -72,7 +78,8 @@ final class VideoDirectory {
                         && id.startsWith(".", Math.max(id.lastIndexOf('/'), id.indexOf(':')) + 1)) continue;
                 boolean dir = Document.MIME_TYPE_DIR.equals(mime);
                 Uri child = DocumentsContract.buildDocumentUriUsingTree(parent, id);
-                if (dir ? !VideoFolderBlocks.blocks(child, blocked) : VideoFormats.accepts(name, mime))
+                if (subtitleFor != null ? !dir && SubtitleTrack.match(subtitleFor,name)>0
+                        : dir ? !VideoFolderBlocks.blocks(child, blocked) : VideoFormats.accepts(name, mime))
                     children.add(new Child(child, name, dir, cursor.getLong(3), cursor.isNull(4) ? -1 : cursor.getLong(4)));
             }
         }
