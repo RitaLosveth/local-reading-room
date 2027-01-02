@@ -111,6 +111,9 @@ class PresetUiContracts(unittest.TestCase):
         self.assertIn('if (userRequested && host != null) check(false)', source[guard:fetch])
     def test_floating_navigation_reserves_measured_space(self):
         source = self.read('WorkspaceView')
+        self.assertIn('if (Palette.isLiquid(c)) return dp(c, 88)', self.read('Glass'))
+        self.assertIn('Math.max(Glass.navInsetPx(host), nav.getHeight()', source)
+        self.assertIn('next == null ? Glass.navInsetPx(ctx)', self.read('MoreView'))
         self.assertIn('nav.getHeight() + dp(18)', source)
         self.assertIn('clearance - Glass.navInsetPx(host)', source)
         pager = self.read('SwipePager')

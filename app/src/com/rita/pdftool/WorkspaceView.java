@@ -230,8 +230,9 @@ final class WorkspaceView extends LinearLayout {
 
     private void syncLiquidBottomPadding() {
         if (!liquid) return;
-        int clearance = navSafeBottom + Math.max(dp(88), nav.getHeight() + dp(18));
-        // Each shelf already includes the standard navigation inset in its scroll padding.
+        // 把底栏留白放在各列表的滚动内容里。仅由外层补齐系统安全区和超大字号增加的高度，
+        // 否则整页的裁剪边会在返回时横穿玻璃底栏的文字。
+        int clearance = navSafeBottom + Math.max(Glass.navInsetPx(host), nav.getHeight() + dp(18));
         int inset = nav.getVisibility() == VISIBLE ? Math.max(0, clearance - Glass.navInsetPx(host)) : 0;
         if (legacy.getPaddingBottom() != inset) {
             legacy.setClipToPadding(false);

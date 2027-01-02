@@ -84,7 +84,6 @@ public class MoreView extends LinearLayout {
 
         scroll = new ScrollView(c);
         scroll.setClipToPadding(false);
-        scroll.setPadding(0, 0, 0, Glass.navInsetPx(c));
         scroll.setVerticalScrollBarEnabled(false);
         scroll.setOnScrollChangeListener((v, x, y, oldX, oldY) -> header.setElevation(y > dp(10) ? dp(5) : 0));
         body = new LinearLayout(c);
@@ -132,6 +131,7 @@ public class MoreView extends LinearLayout {
     private void showPage(Page next, int scrollY) {
         Page previous = page;
         page = next;
+        scroll.setPadding(0, 0, 0, next == null ? Glass.navInsetPx(ctx) : Glass.standardInsetPx(ctx));
         back.setVisibility(next == null ? GONE : VISIBLE);
         rootActions.setVisibility(GONE);
         heading.setTextSize(next == null ? 26 : 20);

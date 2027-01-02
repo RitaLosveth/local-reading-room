@@ -36,7 +36,7 @@ final class SevenZComicSource extends ComicSource {
             while ((e = open.getNextEntry()) != null) {
                 if (e.isDirectory()) continue;
                 String n = e.getName();
-                if (isJunk(n) || !isImageName(n)) continue;
+                if (!isComicEntry(n)) continue;
                 entries.add(e);
             }
         } catch (IOException ioe) {

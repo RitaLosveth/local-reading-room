@@ -146,7 +146,7 @@ final class ZipComicSource extends ComicSource {
             ZipEntry e = en.nextElement();
             if (e.isDirectory()) continue;
             String n = e.getName();
-            if (isJunk(n) || !isImageName(n)) continue;
+            if (!isComicEntry(n)) continue;
             entries.add(e);
         }
         Collections.sort(entries, new java.util.Comparator<ZipEntry>() {

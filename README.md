@@ -4,15 +4,17 @@
 
 ## 下载与安装
 
-源码版本 **1.33.0**（200），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.33.1**（201），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.33.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.33.0/local-reading-room-v1.33.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.33.1 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.33.1/local-reading-room-v1.33.1.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 
 进入主界面时，应用先查找本机已下载的安装包。自动联网检查成功后，通常至少间隔 6 小时才会再次请求 GitHub。需要立即检查时，打开「更多 → 关于 → 检查更新」，下载后按 Android 提示确认安装。
 
 ## PDF 和漫画的页面工具
+
+二次压缩的漫画可以直接打开最外层文件。例如 `合集.zip → 漫画/第2卷.cbz → 001.jpg`。内外层均可使用 ZIP、CBZ、7z、CB7、RAR 或 CBR。应用按卷号和页码自然排序，进度记在外包上。支持一层内包、任意层级文件夹，每本最多 64 个内包、累计 2 GiB、10 万张图片。请为内包预留相应的缓存空间。关闭后应用会清理临时文件。
 
 阅读时点右上角「⋮ → 页面工具」。打开「双页、切割与旋转阅读」后，横屏可并排阅读，点「排版」选择封面独页、宽页切割、旋转或裁边。退出全屏时返回对应原页。长按页面总览的缩略图可多选保存，也能设置封面。
 

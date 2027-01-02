@@ -57,7 +57,7 @@ final class RarComicSource extends ComicSource {
             List<Integer> keep = new ArrayList<>();
             for (int i = 0; i < n; i++) {
                 String nm = names.get(i);
-                if (isJunk(nm) || !isImageName(nm)) continue;
+                if (!isComicEntry(nm)) continue;
                 keep.add(i);
             }
             Collections.sort(keep, new Comparator<Integer>() {
@@ -108,14 +108,23 @@ final class RarComicSource extends ComicSource {
             throw new IOException("RAR 图片条目超过安全上限");
         }
         File out = new File(tmpDir, "e" + i + ".bin");
-        int rc = UnrarBridge.nativeExtract(handle, order[i], out.getAbsolutePath());
+        extract(i, out, MAX_EXTRACT_BYTES);
+        return buffered(new TempStream(out));
+    }
+
+    @Override void copyVolume(int i, File dest, long limit) throws IOException {
+        extract(i, dest, limit);
+    }
+
+    private void extract(int i, File out, long limit) throws IOException {
+        if (closed) throw new IOException("RAR 已关闭");
+        int rc = UnrarBridge.nativeExtract(handle, order[i], out.getAbsolutePath(), limit);
         if (rc != 0) {
             // 22 = ERAR_MISSING_PASSWORD, 24 = ERAR_BAD_PASSWORD
             try { out.delete(); } catch (Throwable ignored) { }
             if (rc == 22 || rc == 24) throw new IOException("加密的 RAR 暂不支持");
             throw new IOException("RAR 解压失败 code=" + rc);
         }
-        return buffered(new TempStream(out));
     }
 
     @Override String kind() { return "rar"; }

@@ -509,7 +509,7 @@ public class ThumbLoader {
      */
     private static Bitmap renderComicArchiveCover(File f, int targetW) {
         File cacheDir = appCtx == null ? null : appCtx.getCacheDir();
-        try (ComicSource src = ComicSource.open(f, cacheDir)) {
+        try (ComicSource src = ComicSource.open(f, cacheDir, MAX_COVER_CANDIDATES)) {
             int limit = Math.min(src.count(), MAX_COVER_CANDIDATES);
             for (int i = 0; i < limit; i++) {
                 String name = src.name(i);

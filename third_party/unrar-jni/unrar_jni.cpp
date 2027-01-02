@@ -21,8 +21,8 @@
 
 namespace {
 
-// 单张图片解压上限（128 MB），防止畸形压缩包撑爆设备存储
-constexpr long long MAX_EXTRACT_BYTES = 128LL * 1024 * 1024;
+// Java 分别传入单页或内包限额，原生层再限制整份临时文件的最大值。
+constexpr long long MAX_EXTRACT_BYTES = 2LL * 1024 * 1024 * 1024;
 
 struct Arc {
     std::string path;
@@ -184,11 +184,12 @@ Java_com_rita_pdftool_UnrarBridge_nativeEncrypted(JNIEnv *, jclass, jlong ptr) {
 
 JNIEXPORT jint JNICALL
 Java_com_rita_pdftool_UnrarBridge_nativeExtract(JNIEnv *env, jclass, jlong ptr, jint index,
-                                                jstring jdest) {
+                                                jstring jdest, jlong maxBytes) {
     try {
         Arc *a = (Arc *) (intptr_t) ptr;
         if (a == nullptr || index < 0 || index >= (jint) a->names.size()) return -1;
-        if (a->sizes[(size_t) index] > MAX_EXTRACT_BYTES) {
+        long long size = a->sizes[(size_t) index];
+        if (size < 0 || size > maxBytes || size > MAX_EXTRACT_BYTES) {
             setErr("entry exceeds size limit");
             return -104;
         }
@@ -238,6 +239,12 @@ Java_com_rita_pdftool_UnrarBridge_nativeExtract(JNIEnv *env, jclass, jlong ptr, 
                     return -102;
                 }
             }
+        }
+        if (hd.RedirType != 0 || (hd.Flags & RHDF_DIRECTORY) != 0) {
+            RARCloseArchive(h);
+            a->h = nullptr;
+            a->cursor = 0;
+            return -105;
         }
         int rc = RARProcessFile(h, RAR_EXTRACT, nullptr, (char *) full.c_str());
         a->h = h;

@@ -37,7 +37,7 @@ final class UnrarBridge {
     static native boolean nativeEncrypted(long handle);
 
     /** 解压第 index 个条目到 dest；0 = 成功。 */
-    static native int nativeExtract(long handle, int index, String dest);
+    static native int nativeExtract(long handle, int index, String dest, long maxBytes);
 
     static native void nativeClose(long handle);
 

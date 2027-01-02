@@ -242,6 +242,7 @@ public class ComicSourceTest {
         testFolderSource();
         testFolderSnapshot();
         testRarMissingNative();
+        testNestedComics();
 
         System.out.println();
         System.out.println("=== 汇总: PASS=" + pass + "  FAIL=" + fail + " ===");
@@ -737,6 +738,68 @@ public class ComicSourceTest {
         check("RAR 头被识别", ComicSource.looksLikeComic(rar), "");
         check("缺原生库给可读文案（不是 UnsatisfiedLinkError）",
                 err != null && err.contains("支持库未加载"), err);
+    }
+
+    private static void testNestedComics() throws Exception {
+        System.out.println("--- 嵌套漫画与临时文件回收 ---");
+        File dir = tempDir(), cache = tempDir();
+        Charset utf8 = Charset.forName("UTF-8");
+        byte[] p2 = fakeImage(2, 256), p10 = fakeImage(10, 512);
+        byte[] volume = Files.readAllBytes(makeZip(dir, "vol.zip", new Object[][]{
+                {"图/10.jpg", p10}, {"图/2.jpg", p2}, {"__MACOSX/1.jpg", p2}
+        }, utf8).toPath());
+        File single = makeZip(dir, "single.zip", new Object[][]{
+                {"合集/漫画.zip", volume}, {"__MACOSX/副本.zip", volume}
+        }, utf8);
+        try (ComicSource src = ComicSource.open(single, cache)) {
+            check("文件夹内的压缩包按页展开", src.count() == 2
+                    && "合集/漫画.zip/图/2.jpg".equals(src.name(0))
+                    && src.length(1) == p10.length && Arrays.equals(p10, readAll(src.open(1))), "");
+        } catch (IOException e) {
+            check("文件夹内的压缩包按页展开", false, e.getMessage());
+        }
+        check("关闭后回收内包", cache.list().length == 0, "");
+
+        byte[] seven = Files.readAllBytes(make7z(dir, "vol.7z",
+                new Object[][]{{"01.png", p10}}, null).toPath());
+        File mixed = makeZip(dir, "mixed.cbz", new Object[][]{
+                {"0.png", p2}, {"卷10.CBZ", seven}, {"卷2.zip", volume}, {"卷3.7z", p2}
+        }, utf8);
+        try (ComicSource src = ComicSource.open(mixed, cache)) {
+            check("外封面、多卷自然排序、按内容识别 7z、跳过坏卷", src.count() == 4
+                    && "0.png".equals(src.name(0)) && src.name(1).startsWith("卷2.zip/")
+                    && src.name(3).equals("卷10.CBZ/01.png")
+                    && Arrays.equals(p10, readAll(src.open(3)))
+                    && Arrays.equals(p2, readAll(src.open(1))), "count=" + src.count());
+            check("跳过坏卷时提示", src.warning() != null && src.warning().contains("1 个"), "");
+            try (ComicSource cover = ComicSource.open(mixed, cache, 1)) {
+                check("封面仅展开所需条目，关闭不影响阅读", cover.count() == 1
+                        && cache.list().length == 2 && Arrays.equals(p2, readAll(cover.open(0))), "");
+            }
+            check("封面关闭后继续跨卷翻页", Arrays.equals(p10, readAll(src.open(3))), "");
+        }
+        File outer7 = make7z(dir, "outer.cb7", new Object[][]{{"资料/第1册.cbz", volume}}, null);
+        try (ComicSource src = ComicSource.open(outer7, cache)) {
+            check("7z 套 ZIP", src.count() == 2 && Arrays.equals(p2, readAll(src.open(0))), "");
+        } catch (IOException e) {
+            check("7z 套 ZIP", false, e.getMessage());
+        }
+        File broken = makeZip(dir, "broken.zip", new Object[][]{{"bad.zip", p2}}, utf8);
+        try (ComicSource ignored = ComicSource.open(broken, cache)) {
+            check("坏内包应报错", false, "");
+        } catch (IOException e) {
+            check("坏内包应报错", e.getMessage().contains("内层"), e.getMessage());
+        }
+        File deep = makeZip(dir, "deep.zip", new Object[][]{
+                {"single.zip", Files.readAllBytes(single.toPath())}
+        }, utf8);
+        try (ComicSource ignored = ComicSource.open(deep, cache)) {
+            check("多层压缩有界", false, "");
+        } catch (IOException e) {
+            check("多层压缩有界", e.getMessage().contains("一层"), e.getMessage());
+        }
+        check("失败和成功均清理，保留原包", cache.list().length == 0 && single.isFile()
+                && outer7.isFile() && mixed.isFile() && broken.isFile(), "");
     }
 
     private static void cleanup() {

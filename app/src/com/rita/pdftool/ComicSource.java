@@ -3,8 +3,10 @@ package com.rita.pdftool;
 import java.io.Closeable;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InterruptedIOException;
 import java.io.BufferedInputStream;
 import java.util.Locale;
 
@@ -38,6 +40,22 @@ abstract class ComicSource implements Closeable {
 
     abstract String kind();
 
+    String warning() { return null; }
+
+    /** 只写调用方创建的私有临时文件，绝不把归档内的文件名当作磁盘路径。 */
+    void copyVolume(int i, File dest, long limit) throws IOException {
+        try (InputStream in = open(i); FileOutputStream out = new FileOutputStream(dest)) {
+            byte[] buf = new byte[65536];
+            int n;
+            while ((n = in.read(buf)) != -1) {
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException("已停止读取");
+                if (n > limit) throw new IOException("内层压缩包超过大小限制");
+                out.write(buf, 0, n);
+                limit -= n;
+            }
+        }
+    }
+
     @Override
     public void close() throws IOException { }
 
@@ -50,6 +68,10 @@ abstract class ComicSource implements Closeable {
 
     static boolean isComicName(String n) {
         return Util.isComicContainerName(n);
+    }
+
+    static boolean isComicEntry(String path) {
+        return !isJunk(path) && (isImageName(path) || isComicName(path));
     }
 
     /** 压缩包里常见的垃圾条目：macOS 资源叉、隐藏文件、系统缩略图。 */
@@ -86,8 +108,16 @@ abstract class ComicSource implements Closeable {
      * 会把「能读的文件」判成损坏。
      */
     static ComicSource open(File f, File cacheDir) throws IOException {
+        return open(f, cacheDir, Integer.MAX_VALUE);
+    }
+
+    static ComicSource open(File f, File cacheDir, int pageLimit) throws IOException {
         // 1.21.0：图片文件夹也算容器，直接读目录里的图
         if (f != null && f.isDirectory()) return new FolderComicSource(f);
+        return NestedComicSource.expand(openArchive(f, cacheDir), cacheDir, pageLimit);
+    }
+
+    static ComicSource openArchive(File f, File cacheDir) throws IOException {
         if (f == null || !f.isFile()) throw new IOException("文件不存在");
         byte[] h = readHead(f, 8);
         if (h.length >= 4 && h[0] == 'P' && h[1] == 'K'

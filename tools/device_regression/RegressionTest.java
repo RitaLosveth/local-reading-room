@@ -49,14 +49,18 @@ public final class RegressionTest {
         check(handle != 0, "RAR opens");
         try {
             check(UnrarBridge.nativeCount(handle) == 3, "RAR has 3 entries");
+            long pageLimit = 128L * 1024 * 1024;
+            File tiny = new File(dir, "rar-over-budget");
+            check(UnrarBridge.nativeExtract(handle, 0, tiny.getPath(), 1) != 0 && !tiny.exists(),
+                    "RAR refuses entries larger than the requested budget");
             for (int i=0;i<3;i++) {
                 File file = new File(dir,"rar-page-"+i);
-                check(UnrarBridge.nativeExtract(handle,i,file.getPath()) == 0 && file.length() > 8,"RAR sequential extract "+i);
+                check(UnrarBridge.nativeExtract(handle,i,file.getPath(),pageLimit) == 0 && file.length() > 8,"RAR sequential extract "+i);
             }
             File back = new File(dir,"rar-page-back-0");
-            check(UnrarBridge.nativeExtract(handle,0,back.getPath()) == 0 && back.length() > 8,"RAR backward seek extract 0");
+            check(UnrarBridge.nativeExtract(handle,0,back.getPath(),pageLimit) == 0 && back.length() > 8,"RAR backward seek extract 0");
             File skip = new File(dir,"rar-page-skip-2");
-            check(UnrarBridge.nativeExtract(handle,2,skip.getPath()) == 0 && skip.length() > 8,"RAR forward skip extract 2");
+            check(UnrarBridge.nativeExtract(handle,2,skip.getPath(),pageLimit) == 0 && skip.length() > 8,"RAR forward skip extract 2");
         } finally { UnrarBridge.nativeClose(handle); }
     }
     private static PdfView view() { PdfView view = new PdfView(context); view.layout(0,0,540,960); return view; }

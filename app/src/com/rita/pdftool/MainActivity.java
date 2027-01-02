@@ -696,7 +696,7 @@ public class MainActivity extends BaseActivity {
         if (undoBar == null || !(undoBar.getLayoutParams() instanceof FrameLayout.LayoutParams)) return;
         FrameLayout.LayoutParams lp = (FrameLayout.LayoutParams) undoBar.getLayoutParams();
         boolean liquid = Palette.isLiquid(this);
-        int below = liquid ? Glass.navInsetPx(this) + dp(26) : Glass.navInsetPx(this);
+        int below = Glass.navInsetPx(this);
         int side = liquid ? dp(16) : 0;
         if (lp.bottomMargin != below || lp.leftMargin != side || lp.rightMargin != side) {
             lp.bottomMargin = below;

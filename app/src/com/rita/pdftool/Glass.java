@@ -163,8 +163,13 @@ public final class Glass {
     public static final float NAV_BAR_DP = 52f;
     public static final float NAV_MARGIN_DP = 6f;
 
-    /** Use the same rounding as the two actual layout dimensions. */
+    /** 浮动底栏下方留白由各书架和设置列表自己滚动，避免分页器在底栏中间截断。 */
     public static int navInsetPx(Context c) {
+        if (Palette.isLiquid(c)) return dp(c, 88);
+        return standardInsetPx(c);
+    }
+
+    static int standardInsetPx(Context c) {
         return dp(c, NAV_BAR_DP) + dp(c, NAV_MARGIN_DP);
     }
 

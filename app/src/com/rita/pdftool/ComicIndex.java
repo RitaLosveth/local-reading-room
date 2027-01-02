@@ -280,7 +280,7 @@ final class ComicIndex {
 
         // 2) RAR / 7z 大压缩包：首屏仅探测前 6 页；非条漫时其余页按需探测，实现秒开
         String kind = src.kind();
-        boolean slowArchive = "rar".equals(kind) || "7z".equals(kind);
+        boolean slowArchive = "rar".equals(kind) || "7z".equals(kind) || src instanceof NestedComicSource;
         if (slowArchive && n > LAZY_ARCHIVE_THRESHOLD) {
             int initial = Math.min(n, LAZY_INITIAL_PROBE);
             boolean hasWebtoon = false;

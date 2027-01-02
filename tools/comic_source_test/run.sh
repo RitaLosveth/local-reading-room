@@ -89,6 +89,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM$SEP$JARS_G" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/Debug.java" \
       "$PROJ/app/src/com/rita/pdftool/UnrarBridge.java" \
       "$PROJ/app/src/com/rita/pdftool/ComicSource.java" \
+      "$PROJ/app/src/com/rita/pdftool/NestedComicSource.java" \
       "$PROJ/app/src/com/rita/pdftool/ZipComicSource.java" \
       "$PROJ/app/src/com/rita/pdftool/SevenZComicSource.java" \
       "$PROJ/app/src/com/rita/pdftool/FolderComicSource.java" \

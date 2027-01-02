@@ -55,7 +55,9 @@ final class ComicEngine extends PdfEngine {
                         : "压缩包里的图片都解不出来（可能已加密或损坏）");
             }
             int bad = idx.badCount();
-            if (bad > 0) {
+            if (s.warning() != null) {
+                PdfEngine.setWarning(s.warning());
+            } else if (bad > 0) {
                 PdfEngine.setWarning("有 " + bad + " 张图片无法解码，已留空页");
             }
             // ⚠️ 每个引擎一个独立临时目录（1.15.1 实测踩到）：
