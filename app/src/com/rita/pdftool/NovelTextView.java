@@ -462,6 +462,8 @@ public class NovelTextView extends View {
     }
 
     /** 只更新画笔与画布颜色，不触碰章节、排版缓存或动画。 */
+    NovelBackground backgroundArt;
+
     void applyPaper(NovelPaper paper) {
         Context c = getContext();
         boolean follow = paper == NovelPaper.AUTO;
@@ -682,6 +684,7 @@ public class NovelTextView extends View {
     protected void onDraw(Canvas canvas) {
         // https://developer.android.com/reference/android/graphics/Canvas#drawColor(int)
         canvas.drawColor(paperColor);
+        if (backgroundArt != null) backgroundArt.draw(canvas, getWidth(), getHeight(), darkPaper);
         visibleImages.clear();
         if (layout == null) {
             if (source == null) return;

@@ -60,6 +60,18 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     private String path;
     private NovelSource source;
+    private NovelStudy study;
+    private NovelTxtSupport txtSupport;
+    private NovelBackground background;
+    private static final int PICK_PAPER = 1102;
+    private final Runnable paceTick = new Runnable() {
+        @Override public void run() {
+            if (!readerResumed) return;
+            study.sample(loaded && hasWindowFocus() && !draggingProgress && !autoRunning
+                    && stylePanel == null && !NovelSpeechService.active(path));
+            ui.postDelayed(this, 5000);
+        }
+    };
     /**
      * 外部打开时的书名：拿得到原文件名就用它覆盖 {@link NovelSource#bookTitle()}。
      *
@@ -131,6 +143,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         dimView = findViewById(R.id.dim_view);
         autoBtn = findViewById(R.id.btn_auto);
 
+        study = new NovelStudy(this, view);
+        background = new NovelBackground(this, view);
         view.setListener(this);
         setupBars();
         applyReaderChrome();
@@ -211,8 +225,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         ReaderBottomBar.click(findViewById(R.id.btn_menu), v -> runReadingAction(this::showMenu));
         ReaderBottomBar.click(findViewById(R.id.btn_prev), v -> prevPage());
         ReaderBottomBar.click(findViewById(R.id.btn_next), v -> nextPage());
-        ReaderBottomBar.click(findViewById(R.id.btn_first), v -> { stopAuto(); view.gotoPage(0); });
-        ReaderBottomBar.click(findViewById(R.id.btn_last), v -> { stopAuto(); view.goToChapterEnd(); });
+        ReaderBottomBar.click(findViewById(R.id.btn_first), v -> { manualMove(); study.reset(); view.gotoPage(0); });
+        ReaderBottomBar.click(findViewById(R.id.btn_last), v -> { manualMove(); study.reset(); view.goToChapterEnd(); });
 
         ReaderBottomBar.bind(bottomBar, () -> runReadingAction(this::showLocation), () -> runReadingAction(this::pickReadingMode),
                 () -> pickStyle(R.id.btn_dim), () -> pickStyle(R.id.btn_presentation), () -> runReadingAction(this::showAutoControls),
@@ -302,8 +316,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     }
 
     private void seekBook(int value) {
+        study.reset();
         if (!loaded || source == null || view.chapterCount() <= 0) return;
-        stopAuto();
+        manualMove();
         rememberChapter();
         int count = view.chapterCount();
         int chapter = ReaderProgress.novelChapter(value, count);
@@ -418,9 +433,14 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void openBook(String p, int startChapter, int startPage, float ratio,
                           TxtNovelSource.Encoding encoding, boolean changed) {
         int generation = ++openGeneration;
+        spokenChapter = -1;
+        NovelSpeechService.stopReading();
+        study.reset();
+        if (txtSupport != null) txtSupport.cancel();
+        NovelTxtSupport nextSupport = new NovelTxtSupport(this, p, sessionMode.temporary);
         volumeLookup = null;
         boolean switching = loaded && source != null && !p.equals(path);
-        boolean keep = loaded && source != null && (changed || switching);
+        boolean keep = loaded && source != null;
         if (keep) {
             savePosition();
             saveReadTime();
@@ -434,7 +454,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             String err = null;
             try {
                 NovelChapterRules.Compiled rules = NovelChapterRules.compile(Prefs.getNovelTxtChapterRules());
-                s = NovelSource.open(new File(target), getCacheDir(), encoding, rules);
+                s = nextSupport.load(new File(target), encoding, rules);
             } catch (Throwable t) {
                 err = String.valueOf(t.getMessage());
             }
@@ -456,6 +476,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                             toast("无法打开 " + new File(target).getName());
                             return;
                         }
+                        if (!changed) { toast("未能刷新，已保留原文：" + message); return; }
                         AppDialogs.builder(this).setTitle("未更改编码").setMessage(message)
                                 .setPositiveButton("重选", (d, w) -> chooseEncoding())
                                 .setNegativeButton("关闭", null).show();
@@ -467,7 +488,10 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                     titleOverride = null;
                 }
                 if (changed) Prefs.setTxtEncoding(target, encoding);
+                txtSupport = nextSupport;
                 bindBook(fs, target, startChapter, startPage, ratio);
+                if (fs instanceof TxtNovelSource)
+                    txtSupport.opened(this, (TxtNovelSource) fs, encoding);
             });
         }, "novel-load").start();
     }
@@ -654,9 +678,12 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
             // Earlier releases persisted the position in file order. Migrate only once.
             ch = s.legacyIndex(ch, saved.chapters);
         }
+        if (s instanceof TxtNovelSource && startChapter < 0)
+            ch = txtSupport.restore((TxtNovelSource) s, saved, ch);
         ch = Math.max(0, Math.min(ch, Math.max(0, s.chapterCount() - 1)));
         view.setChapter(s, ch);
-        readToEnd = saved != null && saved.finished && saved.chapters == s.chapterCount()
+        readToEnd = !(s instanceof TxtNovelSource && ((TxtNovelSource) s).appended)
+                && saved != null && saved.finished && saved.chapters == s.chapterCount()
                 && saved.chapter == ch;
         restoreProgress(target, startPage, ratio, saved, startChapter < 0);
         // ⚠️ loaded 必须在「恢复到上次进度之后」才置 true。
@@ -669,6 +696,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (readerResumed) resumeAt = System.currentTimeMillis();
         favorite.bind(target, Prefs.FAV_SCOPE_NOVEL);
         savePosition();
+        study.bind(source, sessionMode.temporary);
         if (!sessionMode.temporary) recordOpened(target);
         updateChrome();
     }
@@ -743,6 +771,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         int count = view.chapterCount();
         int saveChapter = finished && count > 0 ? count - 1 : view.chapter();
         boolean sameChapter = saveChapter == view.chapter();
+        if (source instanceof TxtNovelSource) txtSupport.save((TxtNovelSource) source, saveChapter);
         Prefs.setNovelPosition(path, new Prefs.Progress(view.page(), total, view.currentRatio()),
                 new Prefs.NovelPosition(saveChapter, count,
                         sameChapter ? view.currentChar() : 0,
@@ -911,7 +940,13 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     //  翻页与翻章
     // ============================================================
 
-    @Override public void onManualScroll() { stopAuto(); }
+    private void manualMove() {
+        stopAuto();
+        spokenChapter = -1;
+        NovelSpeechService.stopReading(path);
+    }
+
+    @Override public void onManualScroll() { manualMove(); }
 
     private boolean turnForward() {
         if (view.nextPage()) return true;
@@ -922,7 +957,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     private void nextPage() {
         if (!loaded || stylePanel != null) return;
-        stopAuto();
+        manualMove();
         if (view.isAtEnd()) {
             continueAtBookEnd();
             return;
@@ -932,7 +967,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     private void prevPage() {
         if (!loaded || stylePanel != null) return;
-        stopAuto();
+        manualMove();
         if (view.prevPage()) return;
         if (view.isHorizontal() && view.chapter() > 0) {
             view.setChapter(source, view.chapter() - 1);
@@ -1096,7 +1131,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     @Override public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
-        if (!hasFocus) ui.removeCallbacks(hideBars);
+        if (!hasFocus) { ui.removeCallbacks(hideBars); if (study != null) study.reset(); }
         else if (chromeLock != null) {
             if (chromeLock.isLocked()) setSystemBarVisible(false);
             else scheduleBarHide();
@@ -1129,7 +1164,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         int character = view.currentChar(), illustration = view.currentIllustration();
         loaded = false;
         readToEnd = false;
+        NovelSpeechService.stopReading();
         book.useOriginalOrder(!book.originalOrder());
+        study.bind(book, sessionMode.temporary);
         view.reorderChapters(book, book.readingIndex(raw));
         view.seekToPosition(character, illustration);
         loaded = true;
@@ -1149,7 +1186,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     private void jumpToText(NovelSource book, int chapter, int offset) {
         if (source != book || !loaded) return;
-        stopAuto();
+        study.reset();
+        manualMove();
         rememberChapter();
         readToEnd = false;
         view.setChapter(book, chapter);
@@ -1171,9 +1209,10 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     private void showLocation() {
         AppDialogs.builder(this).setTitle("小说定位")
-                .setItems(new String[]{"目录", "搜索小说正文", "上一卷", "下一卷"}, (d, which) -> {
+                .setItems(new String[]{"目录", "搜索小说正文", "上一卷", "下一卷", "角色与关键词"}, (d, which) -> {
                     if (which == 0) showToc();
                     else if (which == 1) searchBook();
+                    else if (which == 4) study.keywords((c, o) -> jumpToText(source, c, o));
                     else confirmVolume(which == 3);
                 }).setNegativeButton("取消", null).show();
     }
@@ -1181,6 +1220,28 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private void showMenu() {
         java.util.List<String> items = new java.util.ArrayList<>();
         java.util.List<Runnable> actions = new java.util.ArrayList<>();
+        if (loaded) {
+            NovelSource book = source;
+            items.add("字数与剩余时间");
+            actions.add(() -> study.summary(readToEnd && view.isAtEnd(), (c, o) -> jumpToText(book, c, o)));
+            items.add("角色与关键词");
+            actions.add(() -> study.keywords((c, o) -> jumpToText(book, c, o)));
+            items.add(NovelSpeechService.active(path) ? "朗读控制" : "本地朗读");
+            actions.add(this::speechControls);
+            items.add("阅读背景与纹理");
+            actions.add(() -> background.show(PICK_PAPER));
+            if (book instanceof TxtNovelSource) {
+                items.add("TXT 智能净化");
+                actions.add(() -> smartClean((TxtNovelSource) book));
+                items.add("检查 TXT 追加章节");
+                actions.add(() -> {
+                    if (new File(path).length() == ((TxtNovelSource) book).byteCount) {
+                        toast("没有新增内容"); return;
+                    }
+                    openBook(path, -1, -1, 0f);
+                });
+            }
+        }
         java.util.List<NovelSource.Illustration> pics = (loaded && source != null)
                 ? source.illustrations(view.chapter()) : java.util.Collections.emptyList();
         if (!pics.isEmpty()) {
@@ -1204,6 +1265,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (loaded && !sessionMode.temporary) jumps.menu(items, actions, path, false, this::restoreJump);
         if (loaded) sessionMode.menu(items, actions, () -> {
             resumeAt = System.currentTimeMillis();
+            study.bind(source, false);
+            if (source instanceof TxtNovelSource && !Prefs.isTransientPath(path))
+                txtSupport.startRecording(this, (TxtNovelSource) source, Prefs.txtEncoding(path));
             recordOpened(path);
             savePosition();
             title.setText(displayTitle());
@@ -1229,6 +1293,31 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
                 .setNegativeButton("关闭", null).show();
     }
 
+    private void smartClean(TxtNovelSource book) {
+        stopAuto();
+        txtSupport.options(this, book, cleaned -> {
+            if (!loaded || source != book || isFinishing() || isDestroyed()) return;
+            NovelSpeechService.stopReading();
+            int row = book.sourceRow(view.chapter());
+            int character = view.currentChar();
+            cleaned.useOriginalOrder(book.originalOrder());
+            int ch = cleaned.chapterForRow(row);
+            cleaned.setCleaner(NovelTextCleaner.compile(Prefs.getNovelTxtCleaner()));
+            loaded = false;
+            view.stopMotion();
+            source = cleaned;
+            readToEnd = false;
+            jumps.dismiss();
+            view.setChapter(source, ch);
+            if (cleaned.sourceRow(ch) == row) view.seekToChar(character);
+            loaded = true;
+            study.bind(source, sessionMode.temporary);
+            savePosition();
+            updateChrome();
+            toast(cleaned == cleaned.original() ? "已关闭智能净化" : "已应用到本书，原文件未改动");
+        });
+    }
+
     private void openCleanerDialog() {
         if (!(source instanceof TxtNovelSource) || !loaded) return;
         stopAuto();
@@ -1238,11 +1327,11 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         new NovelCleanerDialog(this, rawSample, () -> {
             if (source != txt || isFinishing() || isDestroyed()) return;
             txt.setCleaner(NovelTextCleaner.compile(Prefs.getNovelTxtCleaner()));
-            int ch = view.chapter();
-            int pg = view.page();
-            float r = view.currentRatio();
-            view.setChapter(txt, ch);
-            view.restore(pg, r);
+            NovelSpeechService.stopReading();
+            int ch = view.chapter(), offset = view.currentChar();
+            view.reorderChapters(txt, ch);
+            view.seekToChar(offset);
+            study.bind(txt, sessionMode.temporary);
             savePosition();
             updateChrome();
         }).show();
@@ -1336,6 +1425,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
         super.onActivityResult(request, result, data);
+        if (request == PICK_PAPER && result == RESULT_OK && data != null && data.getData() != null)
+            background.load(data.getData(), PICK_PAPER);
         if (request == PICK_FONT && stylePanel != null && result == RESULT_OK && data != null && data.getData() != null)
             stylePanel.importFont(data.getData());
     }
@@ -1379,6 +1470,86 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     // ============================================================
     //  自动阅读
     // ============================================================
+
+    private int spokenChapter = -1, spokenOffset;
+    void spoken(NovelSource book, int chapter, int offset) {
+        if (source != book || !loaded || isFinishing() || isDestroyed()) return;
+        spokenChapter = chapter;
+        spokenOffset = offset;
+        if (readerResumed && stylePanel == null) followSpeech();
+    }
+
+    private void followSpeech() {
+        if (spokenChapter < 0 || !loaded) return;
+        int ch = spokenChapter;
+        spokenChapter = -1;
+        readToEnd = false;
+        if (view.chapter() != ch) view.setChapter(source, ch);
+        view.seekToChar(spokenOffset);
+        updateChrome();
+        savePosition();
+    }
+
+    private void speechControls() {
+        if (!loaded) return;
+        stopAuto();
+        study.reset();
+        android.content.SharedPreferences prefs = getSharedPreferences("novel_speech_v1", 0);
+        boolean active = NovelSpeechService.active(path);
+        float speed = prefs.getFloat("speed", 1f);
+        int minutes = prefs.getInt("minutes", 0);
+        java.util.Locale[] languages = {java.util.Locale.SIMPLIFIED_CHINESE, java.util.Locale.TRADITIONAL_CHINESE,
+                java.util.Locale.US, java.util.Locale.JAPAN, java.util.Locale.KOREA, java.util.Locale.getDefault()};
+        String[] names = {"普通话", "中文（繁体）", "英语", "日语", "韩语", "跟随系统语言"};
+        int lang = Math.max(0, Math.min(names.length - 1, prefs.getInt("lang", 0)));
+        String timer = minutes == -1 ? "读完本章" : minutes == 0 ? "不定时" : minutes + " 分钟";
+        String[] options = {"语速   " + speed + " 倍", "定时   " + timer,
+                "语音   " + names[lang] + (active ? "（下次生效）" : ""), "系统语音设置"};
+        AlertDialog.Builder dialog = AppDialogs.builder(this).setTitle(active ? "朗读控制" : "本地朗读")
+                .setItems(options, (d, i) -> {
+                    if (i == 0) {
+                        float[] rates = {.5f, .75f, 1f, 1.25f, 1.5f, 1.75f, 2f};
+                        String[] labels = new String[rates.length];
+                        for (int j = 0; j < rates.length; j++) labels[j] = rates[j] + " 倍";
+                        AppDialogs.builder(this).setTitle("朗读语速").setItems(labels, (dlg, n) -> {
+                            prefs.edit().putFloat("speed", rates[n]).apply();
+                            NovelSpeechService.setSpeed(rates[n]);
+                            speechControls();
+                        }).show();
+                    } else if (i == 1) {
+                        int[] times = {0, -1, 5, 10, 15, 30, 45, 60};
+                        AppDialogs.builder(this).setTitle("定时停止")
+                                .setItems(new String[]{"不定时", "读完本章", "5 分钟", "10 分钟", "15 分钟",
+                                        "30 分钟", "45 分钟", "60 分钟"}, (dlg, n) -> {
+                                    prefs.edit().putInt("minutes", times[n]).apply();
+                                    NovelSpeechService.setTimer(times[n]);
+                                    speechControls();
+                                }).show();
+                    } else if (i == 2) {
+                        AppDialogs.builder(this).setTitle("选择离线语音").setSingleChoiceItems(names, lang, (dlg, n) -> {
+                            prefs.edit().putInt("lang", n).apply();
+                            dlg.dismiss();
+                            speechControls();
+                        }).show();
+                    } else {
+                        try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); }
+                        catch (RuntimeException missing) { toast("请到系统设置中搜索文字转语音"); }
+                    }
+                }).setNegativeButton("关闭", null);
+        if (active) {
+            dialog.setNeutralButton("停止", (d, w) -> NovelSpeechService.stopReading(path));
+            dialog.setPositiveButton(NovelSpeechService.playing() ? "暂停" : "继续",
+                    (d, w) -> NovelSpeechService.toggle());
+        } else {
+            dialog.setPositiveButton("开始朗读", (d, w) -> {
+                if (!loaded) return;
+                view.stopMotion();
+                NovelSpeechService.start(this, source, path, sessionMode.temporary ? "临时朗读" : displayTitle(),
+                        view.chapter(), view.currentChar(), languages[lang], speed, minutes);
+            });
+        }
+        dialog.show();
+    }
 
     private void showAutoControls() {
         if (!loaded || source == null) return;
@@ -1429,6 +1600,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     }
 
     private void startAuto() {
+        NovelSpeechService.stopReading(path);
         if (autoRunning || !loaded || source == null) return;
         view.stopMotion();
         if (!view.isHorizontal()) autoScroller = new AutoScroller();
@@ -1513,6 +1685,13 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     protected void onResume() {
         super.onResume();
         readerResumed = true;
+        followSpeech();
+        ui.removeCallbacks(paceTick);
+        ui.post(paceTick);
+        if (loaded && source instanceof TxtNovelSource && stylePanel == null
+                && !sessionMode.temporary && !NovelSpeechService.active(path)
+                && new File(path).length() > ((TxtNovelSource) source).byteCount)
+            openBook(path, -1, -1, 0f);
         if (favorite != null) favorite.refresh();
         if (chromeLock.isLocked()) setSystemBarVisible(false);
         // https://developer.android.com/develop/background-work/background-tasks/awake/screen-on
@@ -1534,6 +1713,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     protected void onPause() {
         super.onPause();
         readerResumed = false;
+        study.reset();
+        ui.removeCallbacks(paceTick);
         volumeLookup = null;
         stopAuto();
         savePosition();
@@ -1545,6 +1726,10 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     protected void onDestroy() {
         if (stylePanel != null) stylePanel.dismiss();
         if (volumeDialog != null) volumeDialog.dismiss();
+        study.close();
+        background.close();
+        if (txtSupport != null) txtSupport.cancel();
+        if (isFinishing()) NovelSpeechService.stopReading(path);
         super.onDestroy();
         ui.removeCallbacks(hideBars);
         if (source != null) {
@@ -1579,11 +1764,15 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         if (stylePanel != null) stylePanel.dismiss();
         if (volumeDialog != null) volumeDialog.dismiss();
         volumeLookup = null;
+        manualMove();
         savePosition();
         saveReadTime();
+        // 在切换路径之前关闭旧书的进度写入，避免刷新时把旧章号存入新书。
+        loaded = false;
+        study.close();
+        if (txtSupport != null) txtSupport.cancel();
         setIntent(intent);
         sessionMode = new ReadingSession(this, null);
-        stopAuto();
         // 换书前先清掉上一本留下的缓存副本（1.24.0）。
         // 不清的话 tempCopy 会被新副本覆盖，旧那份就再没人认领，
         // 只能等冷启动 purgeStaleCacheCopies 兜——一条几 MB 的垃圾躺在缓存里。
@@ -1615,8 +1804,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     }
 
     private void restoreJump(JumpPoint p) {
+        study.reset();
         if (!loaded || source == null || p.raw < 0 || p.raw >= source.chapterCount()) return;
-        stopAuto();
+        manualMove();
         view.stopMotion();
         int chapter = source.readingIndex(p.raw);
         readToEnd = false;

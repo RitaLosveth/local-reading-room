@@ -4,13 +4,21 @@
 
 ## 下载与安装
 
-源码版本 **1.33.1**（201），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.34.0**（202），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.33.1 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.33.1/local-reading-room-v1.33.1.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.34.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.34.0/local-reading-room-v1.34.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 
 进入主界面时，应用先查找本机已下载的安装包。自动联网检查成功后，通常至少间隔 6 小时才会再次请求 GitHub。需要立即检查时，打开「更多 → 关于 → 检查更新」，下载后按 Android 提示确认安装。
+
+## 小说阅读工具
+
+打开 TXT 或 EPUB，点右上角「⋮」。在「字数与剩余时间」查看字数和个人速度，在「角色与关键词」按章节查找人物出现的段落。已读字数按当前位置估算，跳过的内容也会计入。开启阅读统计后，正常向前阅读累计至少 30 秒且 100 字时显示个人估算。
+
+本地 TXT 追加内容后重新打开，或点「检查 TXT 追加章节」。首次用新版打开时建立校验基线。智能净化默认关闭，点「TXT 智能净化」预览后按书开启，随时可关闭，原文件不变。
+
+在「阅读背景与纹理」为所有小说设置底图和纹理。在「本地朗读」选择语速、语音和定时，点「开始朗读」。系统需要安装对应的离线语音。按 Home 可后台继续，返回退出阅读器时停止。
 
 ## PDF 和漫画的页面工具
 

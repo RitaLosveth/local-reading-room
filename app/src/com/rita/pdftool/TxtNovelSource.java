@@ -51,6 +51,11 @@ final class TxtNovelSource extends NovelSource {
 
     private final String[] volumeHeads;
     private final int skippedContents;
+    final int byteCount;
+    final String fingerprint;
+    final boolean appended;
+    private final int[] sourceRows;
+    private final TxtNovelSource original;
     private final String preview;
     private final String[] titles;
     private final String[] texts;
@@ -76,6 +81,11 @@ final class TxtNovelSource extends NovelSource {
     }
 
     TxtNovelSource(File f, Encoding encoding, NovelChapterRules.Compiled chapterRules) throws IOException {
+        this(f, encoding, chapterRules, 0, "");
+    }
+
+    TxtNovelSource(File f, Encoding encoding, NovelChapterRules.Compiled chapterRules,
+                   int previousSize, String previousHash) throws IOException {
         if (f == null || !f.isFile()) throw new IOException("文件不存在");
         if (f.length() > MAX_TEXT_BYTES) {
             throw new IOException("文件太大（" + (f.length() / 1024 / 1024)
@@ -86,6 +96,11 @@ final class TxtNovelSource extends NovelSource {
         this.book = dot > 0 ? name.substring(0, dot) : name;
 
         byte[] raw = readAll(f);
+        byteCount = raw.length;
+        fingerprint = digest(raw, byteCount);
+        appended = previousSize > 0 && previousSize < byteCount && digest(raw, previousSize).equals(previousHash);
+        sourceRows = null;
+        original = this;
         String all = decode(raw, raw.length, encoding, true);
         raw = null; // 及时释放原始字节数组，降低大 TXT 峰值内存
 
@@ -97,6 +112,51 @@ final class TxtNovelSource extends NovelSource {
         this.skippedContents = split.skipped;
         indexChapters(titles, volumeHeads);
         if (this.texts.length == 0) throw new IOException("文件是空的，没有可读内容");
+    }
+
+    private static String digest(byte[] bytes, int length) throws IOException {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            md.update(bytes, 0, length);
+            return new java.math.BigInteger(1, md.digest()).toString(16);
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IOException(e);
+        }
+    }
+
+    // 预览和应用共用同一份原始分章。只复制保留条目的引用，不修改文件。
+    TxtNovelSource(TxtNovelSource src, int[] rows, String[] bodies) {
+        original = src.original;
+        book = original.book;
+        preview = original.preview;
+        skippedContents = original.skippedContents;
+        byteCount = original.byteCount;
+        fingerprint = original.fingerprint;
+        appended = original.appended;
+        sourceRows = rows;
+        texts = bodies;
+        titles = new String[rows.length];
+        volumeHeads = new String[rows.length];
+        for (int i = 0; i < rows.length; i++) {
+            titles[i] = original.titles[rows[i]];
+            volumeHeads[i] = original.volumeHeads[rows[i]];
+        }
+        indexChapters(titles, volumeHeads);
+    }
+
+    TxtNovelSource original() { return original; }
+    String fileBody(int row) { return original.texts[row]; }
+    String fileTitle(int row) { return original.titles[row]; }
+    String volumeHead(int row) { return original.volumeHeads[row]; }
+    int sourceRow(int chapter) {
+        int row = fileIndex(chapter);
+        return sourceRows == null ? row : sourceRows[row];
+    }
+    int chapterForRow(int row) {
+        if (sourceRows == null) return readingIndex(Math.max(0, Math.min(texts.length - 1, row)));
+        int index = java.util.Arrays.binarySearch(sourceRows, row);
+        if (index < 0) index = Math.min(-index - 1, sourceRows.length - 1);
+        return readingIndex(index);
     }
 
     static String preview(File file, Encoding encoding) throws IOException {

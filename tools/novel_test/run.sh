@@ -30,6 +30,9 @@ echo "=== 编译（小说数据层 + 分页器 + 测试）==="
 # 一旦哪天有人往里塞了个 android.util.Log，这里会当场编译失败 —— 这是护栏，不是巧合。
 javac -encoding UTF-8 -nowarn -d "$OUT" \
       "$SRC/NovelCharacters.java" \
+      "$SRC/NovelAnalysis.java" \
+      "$SRC/NovelCleanup.java" \
+      "$SCRIPT_DIR/NovelToolsTest.java" \
       "$SCRIPT_DIR/ReaderExtrasTest.java" \
       "$SRC/EpubEntities.java" \
       "$SRC/NovelSource.java" \
@@ -52,6 +55,7 @@ javac -encoding UTF-8 -nowarn -d "$OUT" \
 echo
 echo "=== 运行：数据层（编码 / 分章 / epub）==="
 java -Dfile.encoding=UTF-8 -cp "$OUT" com.rita.pdftool.NovelSourceTest
+java -Dfile.encoding=UTF-8 -cp "$OUT" com.rita.pdftool.NovelToolsTest
 
 echo
 echo "=== 运行：分页器（边界 / 拼接无损）==="

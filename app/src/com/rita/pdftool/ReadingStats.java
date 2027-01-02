@@ -13,6 +13,14 @@ final class ReadingStats {
     private static SharedPreferences store(Context c) {
         return c.getSharedPreferences("reading_stats_v1",0);
     }
+    static void loadPace(Context c, NovelAnalysis.Pace pace) {
+        pace.chars = store(c).getLong("pace_chars", 0L);
+        pace.millis = store(c).getLong("pace_ms", 0L);
+    }
+    static void savePace(Context c, NovelAnalysis.Pace pace) {
+        store(c).edit().putLong("pace_chars", pace.chars).putLong("pace_ms", pace.millis).apply();
+    }
+
     static boolean enabled(Context c) {
         return c.getSharedPreferences("reading_session",0).getBoolean("stats", true);
     }
@@ -28,6 +36,7 @@ final class ReadingStats {
     static void clearHistory(Context c, boolean video) {
         SharedPreferences prefs = store(c);
         SharedPreferences.Editor edit = prefs.edit();
+        if (!video) edit.remove("pace_chars").remove("pace_ms");
         for (String key : prefs.getAll().keySet()) {
             if (key.length() > 1 && "tfndxl".indexOf(key.charAt(0)) >= 0
                     && (key.charAt(1) == '3') == video) edit.remove(key);
