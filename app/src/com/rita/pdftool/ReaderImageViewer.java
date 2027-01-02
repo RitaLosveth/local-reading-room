@@ -284,13 +284,16 @@ final class ReaderImageViewer {
         return bitmap == null ? null : new BitmapDrawable(context.getResources(), bitmap);
     }
 
-    private static final class ZoomImage extends View {
+    static final class ZoomImage extends View {
         private Drawable image;
         private final ScaleGestureDetector pinch;
         private final GestureDetector gestures;
         private float zoom = 1f, x, y;
         private boolean userPaused = false;
         private Runnable onSingleTap;
+        private java.util.function.Consumer<Boolean> onSwipe;
+        private float startX, startY;
+        private boolean swipeCandidate;
         private java.util.function.Consumer<Float> onZoomChanged;
         ZoomImage(Context context) {
             super(context);
@@ -318,6 +321,7 @@ final class ReaderImageViewer {
             });
         }
         void setOnSingleTap(Runnable r) { onSingleTap = r; }
+        void setOnSwipe(java.util.function.Consumer<Boolean> action) { onSwipe = action; }
         void setOnZoomChanged(java.util.function.Consumer<Float> c) { onZoomChanged = c; }
         boolean togglePaused() {
             if (!(image instanceof Animatable)) return false;
@@ -384,7 +388,19 @@ final class ReaderImageViewer {
             canvas.restoreToCount(save);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
-            pinch.onTouchEvent(e); gestures.onTouchEvent(e); return true;
+            if (onSwipe != null) {
+                if (e.getActionMasked()==MotionEvent.ACTION_DOWN) {
+                    startX=e.getX(); startY=e.getY();
+                    swipeCandidate=zoom==1f;
+                } else if (e.getPointerCount()>1) swipeCandidate=false;
+            }
+            pinch.onTouchEvent(e);
+            gestures.onTouchEvent(e);
+            if (onSwipe!=null && swipeCandidate && zoom==1f && e.getActionMasked()==MotionEvent.ACTION_UP) {
+                float dx=e.getX()-startX, dy=e.getY()-startY;
+                if (Math.abs(dx)>Math.max(Ui.dp(getContext(),48),1.5f*Math.abs(dy))) onSwipe.accept(dx<0);
+            }
+            return true;
         }
     }
 }

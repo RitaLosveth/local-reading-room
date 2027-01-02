@@ -4,13 +4,19 @@
 
 ## 下载与安装
 
-源码版本 **1.32.0**（199），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.33.0**（200），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.32.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.32.0/local-reading-room-v1.32.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.33.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.33.0/local-reading-room-v1.33.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 
 进入主界面时，应用先查找本机已下载的安装包。自动联网检查成功后，通常至少间隔 6 小时才会再次请求 GitHub。需要立即检查时，打开「更多 → 关于 → 检查更新」，下载后按 Android 提示确认安装。
+
+## PDF 和漫画的页面工具
+
+阅读时点右上角「⋮ → 页面工具」。打开「双页、切割与旋转阅读」后，横屏可并排阅读，点「排版」选择封面独页、宽页切割、旋转或裁边。退出全屏时返回对应原页。长按页面总览的缩略图可多选保存，也能设置封面。
+
+按原页码输入 `1,3-5` 可一次保存 4 页。相册输出静态 JPEG，每次最多 200 页。PDF 选页导出每次最多 30 页，**图片型副本不保留文字层、链接或密码保护**。从页面工具可提取本页文字并长按复制，也可主动识别扫描页。离线识别只处理当前页，不上传文档。
 
 ## 整理书架与首页
 
@@ -23,7 +29,7 @@
 
 | 类型 | 文件与目录 | 可以做什么 |
 | --- | --- | --- |
-| PDF | `.pdf` | 页面总览、大纲、跳页和续读。Android 15 及以上支持搜索有文字层的 PDF。 |
+| PDF | `.pdf` | 页面总览、大纲、双页、重要页、选页导出。文字层支持搜索和提取复制，扫描页可在本机识别简体中文和英文。 |
 | 漫画 | CBZ、ZIP、CB7、7Z、CBR、RAR，或含至少五张直属图片的文件夹 | 按卷阅读、直接播放 GIF / 动图 WebP、单击或长按放大查看与保存原图。 |
 | 小说 | TXT、EPUB | 查找章节和正文、连续滚动或左右翻页、调整字体和纸色、预览 TXT 编码、TXT 正文净化与分章规则、保存 EPUB 插图。 |
 | 视频 | MP4、MKV、WebM、MOV、AVI、FLV、WMV、TS 等本地文件 | 支持外部文件管理器直接打开、续播、选集、同目录连播与单集循环、音轨、内嵌和外挂字幕、记忆倍速、定时停止、拔耳机/失焦自动暂停、画面比例与当前帧截图。 |
@@ -103,7 +109,9 @@ python -m pip install Pillow
 ANDROID_SDK=/c/Android/Sdk bash build.sh app
 ```
 
-将 `ANDROID_SDK` 改为本机的 Android SDK 路径。首次构建会下载并校验 LibVLC 依赖。构建流程会运行桌面与 Rust 测试、检查 Android API 兼容性并签名，输出 `app/build/final.apk`。需要覆盖安装时，保留原有的 `app/debug.keystore`。签名配置见[架构说明](docs/architecture.md)，构建缓存与分发文件的保留范围见[维护记录](docs/maintenance.md)。
+将 `ANDROID_SDK` 改为本机的 Android SDK 路径。首次构建会下载并校验 LibVLC、[Tesseract4Android](https://github.com/adaptech-cz/Tesseract4Android) 和 [tessdata_fast](https://github.com/tesseract-ocr/tessdata_fast) 的简体中文和英文模型。两份模型合计约 6.3 MiB，随 APK 分发，首次识字时解压到应用私有目录。详见 [OCR 组件声明](third_party/ocr/NOTICE.txt)。This software is based in part on the work of the Independent JPEG Group.
+
+构建流程会运行桌面与 Rust 测试、检查 Android API 兼容性并签名，输出 `app/build/final.apk`。需要覆盖安装时，保留原有的 `app/debug.keystore`。签名配置见[架构说明](docs/architecture.md)，构建缓存与分发文件的保留范围见[维护记录](docs/maintenance.md)。
 
 应用内更新读取正式发行版。发布时请使用 `vX.Y.Z` 标签，上传同签名、版本号递增的 `local-reading-room-vX.Y.Z.apk`。
 

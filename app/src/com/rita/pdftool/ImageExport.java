@@ -121,7 +121,7 @@ final class ImageExport {
             ContentValues done = new ContentValues();
             // api-guard: 29
             done.put(MediaStore.Images.Media.IS_PENDING, 0);
-            resolver.update(uri, done, null, null);
+            if (resolver.update(uri, done, null, null)<=0) throw new IOException("相册未确认保存");
             return new Result(true, "已保存到相册（Pictures/" + ALBUM_DIR + "）");
         } catch (Throwable t) {
             if (uri != null) {

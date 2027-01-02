@@ -92,8 +92,8 @@ public class ThumbLoader {
     private static final Object QUEUE_LOCK = new Object();
     private static final Map<String, List<Callback>> waiting = new HashMap<>();
     private static final ThumbQueue<String, Boolean> diskQueue = new ThumbQueue<>(DISK_QUEUE_LIMIT);
-    private static final ThumbQueue<String, String> renderQueue = new ThumbQueue<>(RENDER_QUEUE_LIMIT);
-    private static final ThumbQueue<String, String> deferredQueue = new ThumbQueue<>(DEFERRED_QUEUE_LIMIT);
+    private static final ThumbQueue<String, CoverKey> renderQueue = new ThumbQueue<>(RENDER_QUEUE_LIMIT);
+    private static final ThumbQueue<String, CoverKey> deferredQueue = new ThumbQueue<>(DEFERRED_QUEUE_LIMIT);
     private static volatile boolean paused = false;
     private static volatile boolean workersStarted = false;
 
@@ -149,9 +149,22 @@ public class ThumbLoader {
         if (c != null) appCtx = c.getApplicationContext();
     }
 
-    /** 磁盘缓存键：路径 + 大小 + 修改时间 + 统一规范档位（仅在后台线程计算） */
-    private static String diskKey(File f) {
-        return f.getAbsolutePath() + "|" + f.length() + "|" + f.lastModified() + "|c" + CANONICAL_W;
+    static void coverChanged(String path) {
+        synchronized (QUEUE_LOCK) {
+            clearFailed(path);
+            if (cache!=null) cache.remove(path);
+        }
+    }
+
+    /** Pin the chosen page for the entire disk -> render -> write job. Keep old default thumbnails. */
+    private static final class CoverKey {
+        final String disk;
+        final int page;
+        CoverKey(File f, int page) {
+            this.page = page;
+            disk = f.getAbsolutePath()+"|"+f.length()+"|"+f.lastModified()+"|c"+CANONICAL_W
+                    +(page<0 ? "" : "|p"+page);
+        }
     }
 
     /** 同步取内存缓存（主线程零文件 IO，命中返回，未命中返回 null） */
@@ -176,12 +189,12 @@ public class ThumbLoader {
         synchronized (QUEUE_LOCK) {
             paused = p;
             if (!p && !deferredQueue.isEmpty()) {
-                List<ThumbQueue.Entry<String, String>> pending = deferredQueue.drainAll();
+                List<ThumbQueue.Entry<String, CoverKey>> pending = deferredQueue.drainAll();
                 // 倒序压入 LIFO，让最新请求（下标 0）保持在 renderQueue 队首
                 for (int i = pending.size() - 1; i >= 0; i--) {
-                    ThumbQueue.Entry<String, String> item = pending.get(i);
+                    ThumbQueue.Entry<String, CoverKey> item = pending.get(i);
                     if (!waiting.containsKey(item.key)) continue;
-                    ThumbQueue.Entry<String, String> evicted = renderQueue.pushFront(item.key, item.value);
+                    ThumbQueue.Entry<String, CoverKey> evicted = renderQueue.pushFront(item.key, item.value);
                     if (evicted != null) waiting.remove(evicted.key);
                 }
                 QUEUE_LOCK.notifyAll();
@@ -238,9 +251,9 @@ public class ThumbLoader {
                 diskQueue.bump(path);
                 if (!renderQueue.bump(path)) {
                     if (visible) {
-                        String dk = deferredQueue.remove(path);
+                        CoverKey dk = deferredQueue.remove(path);
                         if (dk != null) {
-                            ThumbQueue.Entry<String, String> evicted = renderQueue.pushFront(path, dk);
+                            ThumbQueue.Entry<String, CoverKey> evicted = renderQueue.pushFront(path, dk);
                             if (evicted != null) waiting.remove(evicted.key);
                             QUEUE_LOCK.notifyAll();
                         }
@@ -275,42 +288,41 @@ public class ThumbLoader {
             if (job == null) continue;
             final String path = job.key;
             final boolean visible = Boolean.TRUE.equals(job.value);
+            final int chosen = PageTools.coverIndex(appCtx,path);
             try {
                 File f = new File(path);
                 if (!f.exists() || (f.isFile() && f.length() == 0)) {
-                    failed.put(path, Boolean.TRUE);
-                    deliver(path, null);
+                    deliver(path, null, chosen);
                     continue;
                 }
-                String dk = diskKey(f);
-                Bitmap bm = readFromDisk(dk);
+                CoverKey dk = new CoverKey(f,chosen);
+                Bitmap bm = readFromDisk(dk.disk);
                 if (bm != null) {
-                    cache.put(path, bm);
-                    deliver(path, bm);
+                    deliver(path, bm, chosen);
                     continue;
                 }
                 // 磁盘未命中：转交渲染池（甩动期非固定卡则暂存到延迟 LIFO 队列）
                 synchronized (QUEUE_LOCK) {
                     if (!waiting.containsKey(path)) continue;
                     if (paused && !visible) {
-                        ThumbQueue.Entry<String, String> evicted = deferredQueue.pushFront(path, dk);
+                        ThumbQueue.Entry<String, CoverKey> evicted = deferredQueue.pushFront(path, dk);
                         if (evicted != null) waiting.remove(evicted.key);
                     } else {
-                        ThumbQueue.Entry<String, String> evicted = renderQueue.pushFront(path, dk);
+                        ThumbQueue.Entry<String, CoverKey> evicted = renderQueue.pushFront(path, dk);
                         if (evicted != null) waiting.remove(evicted.key);
                         QUEUE_LOCK.notifyAll();
                     }
                 }
             } catch (Throwable t) {
                 android.util.Log.w("ThumbLoader", "disk lookup failed: " + path, t);
-                deliver(path, null);
+                deliver(path, null, chosen);
             }
         }
     }
 
     private static void renderWorkerLoop() {
         while (true) {
-            ThumbQueue.Entry<String, String> job;
+            ThumbQueue.Entry<String, CoverKey> job;
             synchronized (QUEUE_LOCK) {
                 while (renderQueue.isEmpty()) {
                     EngineSlot slot = ENGINE_SLOT.get();
@@ -332,41 +344,43 @@ public class ThumbLoader {
             }
             if (job == null) continue;
             final String path = job.key;
-            final String dk = job.value;
+            final CoverKey dk = job.value;
             final int writeEpoch = CACHE_EPOCH.get();
             Bitmap bm = null;
             try {
                 Bitmap hit = cache.get(path);
                 if (hit != null && !hit.isRecycled()) {
-                    deliver(path, hit);
+                    deliver(path, hit, dk.page);
                     continue;
                 }
-                bm = render(path, CANONICAL_W);
-                if (bm != null) {
-                    cache.put(path, bm);
-                } else {
-                    failed.put(path, Boolean.TRUE);
-                }
+                bm = render(path, CANONICAL_W, dk.page);
             } catch (Throwable t) {
                 android.util.Log.w("ThumbLoader", "render failed: " + path, t);
-                failed.put(path, Boolean.TRUE);
                 bm = null;
             }
             // 先回调 UI 再异步写盘，消除落盘延迟对出图速度的阻塞
-            deliver(path, bm);
-            if (bm != null && dk != null && writeEpoch == CACHE_EPOCH.get()) {
-                enqueueDiskWrite(bm, dk, writeEpoch);
+            deliver(path, bm, dk.page);
+            if (bm != null && writeEpoch == CACHE_EPOCH.get()) {
+                enqueueDiskWrite(bm, dk.disk, writeEpoch);
             }
         }
     }
 
-    private static void deliver(final String path, final Bitmap result) {
+    private static void deliver(final String path, final Bitmap result, final int page) {
         final List<Callback> targets;
         synchronized (QUEUE_LOCK) {
             targets = waiting.remove(path);
+            if (page == PageTools.coverIndex(appCtx,path)) {
+                if (result==null) failed.put(path,Boolean.TRUE);
+                else cache.put(path,result);
+            }
         }
         if (targets == null || targets.isEmpty() || ui == null) return;
         ui.post(() -> {
+            if (page != PageTools.coverIndex(appCtx,path)) {
+                for (Callback c : targets) loadVisible(path,CANONICAL_W,c);
+                return;
+            }
             for (Callback c : targets) {
                 try { c.onThumb(path, result); } catch (Throwable ignored) { }
             }
@@ -926,13 +940,20 @@ public class ThumbLoader {
     }
 
     /** 渲染各类本地书籍封面（优先走各格式封面直通快路径，必要时回退完整 PdfEngine） */
-    private static Bitmap render(String path, int targetW) {
+    private static Bitmap render(String path, int targetW, int chosen) {
         if (isTxt(path)) return null;
         if (isEpub(path)) return renderEpubCover(path, targetW);
 
         File f = new File(path);
         if (!f.exists() || (f.isFile() && f.length() == 0)) return null;
 
+        if (chosen>=0) {
+            PdfEngine engine=PdfEngine.open(path);
+            if (engine!=null) try {
+                if (chosen<engine.pageCount()) return PageTools.render(engine,chosen,Math.max(320,targetW*2),500000);
+            } catch (java.io.IOException | RuntimeException ignored) { }
+            finally { engine.close(); }
+        }
         // 1) 图片文件夹漫画：O(N) 找首图直解，不建全本 ComicIndex
         if (f.isDirectory()) {
             return renderImageFolderCover(f, targetW);

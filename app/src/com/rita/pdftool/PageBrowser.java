@@ -39,7 +39,21 @@ public class PageBrowser extends Dialog {
     private final Runnable onJumpRequest;
 
     private GridView grid;
-    private TextView title;
+    private TextView title, save;
+    private final java.util.SortedSet<Integer> selected = new java.util.TreeSet<>();
+
+    private void toggleSelection(int page) {
+        if (!selected.remove(page)) {
+            if (selected.size()>=PageChoices.MAX_IMAGES) {
+                android.widget.Toast.makeText(getContext(),"一次最多保存 200 页",android.widget.Toast.LENGTH_SHORT).show();
+                return;
+            }
+            selected.add(page);
+        }
+        save.setVisibility(selected.isEmpty() ? View.GONE : View.VISIBLE);
+        title.setText(selected.isEmpty() ? "页面总览 · 共 "+store.pageCount()+" 页" : "已选 "+selected.size()+" 页");
+        ((BaseAdapter)grid.getAdapter()).notifyDataSetChanged();
+    }
 
     public interface OnPick { void onPage(int page); }
 
@@ -83,6 +97,17 @@ public class PageBrowser extends Dialog {
                 ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         bar.addView(title);
 
+        save=Ui.text(ctx,"保存",14,Palette.primary(ctx));
+        save.setPadding(dp(8),dp(12),dp(8),dp(12));
+        save.setVisibility(View.GONE);
+        save.setOnClickListener(v -> {
+            if (ctx instanceof PdfActivity && !selected.isEmpty()) {
+                dismiss();
+                new PageTools((PdfActivity)ctx).confirmImages(selected);
+            }
+        });
+        bar.addView(save);
+
         TextView jump = new TextView(ctx);
         jump.setText("跳页");
         jump.setTextSize(14);
@@ -108,7 +133,11 @@ public class PageBrowser extends Dialog {
 
         // ---- 网格 ----
         grid = new GridView(ctx);
-        grid.setNumColumns(computeColumns(ctx));
+        grid.setNumColumns(computeColumns(ctx.getResources().getDisplayMetrics().widthPixels));
+        grid.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob) -> {
+            int columns=computeColumns(r-l);
+            if (r>l && columns!=grid.getNumColumns()) grid.setNumColumns(columns);
+        });
         grid.setHorizontalSpacing(dp(6));
         grid.setVerticalSpacing(dp(10));
         grid.setPadding(dp(8), dp(10), dp(8), dp(20));
@@ -122,7 +151,19 @@ public class PageBrowser extends Dialog {
             }
             @Override public void onScroll(android.widget.AbsListView v, int first, int visible, int total) { }
         });
+        grid.setOnItemLongClickListener((p,v,pos,id) -> {
+            if (!(ctx instanceof PdfActivity)) return false;
+            if (!selected.isEmpty()) {toggleSelection(pos);return true;}
+            if (!((PdfActivity)ctx).canSavePageOptions()) { toggleSelection(pos); return true; }
+            AppDialogs.builder(ctx).setTitle("第 "+(pos+1)+" 页")
+                    .setItems(new String[]{"多选保存图片","设为封面"},(d,i) -> {
+                        if (i==0) toggleSelection(pos);
+                        else {dismiss();new PageTools((PdfActivity)ctx).cover(pos);}
+                    }).setNegativeButton("取消",null).show();
+            return true;
+        });
         grid.setOnItemClickListener((p, v, pos, id) -> {
+            if (!selected.isEmpty()) { toggleSelection(pos); return; }
             if (onPick != null) onPick.onPage(pos);
             dismiss();
         });
@@ -140,11 +181,8 @@ public class PageBrowser extends Dialog {
     }
 
     /** 按屏宽决定列数：每格约 92dp 宽 */
-    private int computeColumns(Context ctx) {
-        int w = ctx.getResources().getDisplayMetrics().widthPixels;
-        int density = (int) ctx.getResources().getDisplayMetrics().density;
-        int perCell = 92 * density;
-        return Math.max(2, Math.min(8, w / Math.max(1, perCell)));
+    private int computeColumns(int width) {
+        return Math.max(2, Math.min(8, width / Math.max(1, dp(92))));
     }
 
     @Override
@@ -164,6 +202,7 @@ public class PageBrowser extends Dialog {
         }
         // 标题一律带上「第几页」：老代码只在 current > 0 时才写，于是从第 1 页
         // 打开总览只能看到「共 N 页」，用户没法据此判断自己读到了哪里。
+        if (!selected.isEmpty()) return;
         title.setText("页面总览 · 第 " + (current + 1) + " / " + total + " 页");
         if (current <= 0) return;
 
@@ -238,9 +277,7 @@ public class PageBrowser extends Dialog {
                 cell = new Cell(ctx);
             }
 
-            // 每格高度按「这一页的显示比例」算，长条页的格子自然矮一些——
-            // 这样整页都在框里，不会被拉伸变形
-            cell.bind(page, store.thumbHeight(page), page == current);
+            cell.bind(page, page == current);
 
             Bitmap bm = store.peek(page);
             if (bm != null && !bm.isRecycled()) {
@@ -265,20 +302,19 @@ public class PageBrowser extends Dialog {
         private final TextView label;
         private final GradientDrawable frame;
         private int page = -1;
-        private int imgH = 100;
 
         Cell(Context c) {
             super(c);
             int pad = dp(3);
+            // A GridView row shares its height even when the last item is a wide page.
+            int imgH = dp(126);
 
             frame = new GradientDrawable();
             frame.setColor(Palette.cardBg(c));
             frame.setCornerRadius(dp(8));
 
             img = new ImageView(c);
-            // FIT_TOP 在 ImageView.ScaleType 里不存在（我写错了）。
-            // 用 FIT_XY：位图比例是按显示比例算好的，填满正好不变形。
-            img.setScaleType(ImageView.ScaleType.FIT_XY);
+            img.setScaleType(ImageView.ScaleType.FIT_CENTER);
             // 未就绪时不要铺纯白（1.14.5）：整屏几十个白块在暗色总览里非常刺眼，
             // 看着像「图全丢了」。先用比格子略深的底，缩略图到了自然盖住。
             img.setBackgroundColor(Palette.thumbBg(c));
@@ -301,18 +337,11 @@ public class PageBrowser extends Dialog {
 
         int getPage() { return page; }
 
-        void bind(int p, int h, boolean isCurrent) {
+        void bind(int p, boolean isCurrent) {
             this.page = p;
-            this.imgH = Math.max(dp(40), h);
-            FrameLayout.LayoutParams ilp = (FrameLayout.LayoutParams) img.getLayoutParams();
-            ilp.height = imgH;
-            img.setLayoutParams(ilp);
-            FrameLayout.LayoutParams llp = (FrameLayout.LayoutParams) label.getLayoutParams();
-            llp.topMargin = imgH;
-            label.setLayoutParams(llp);
-
-            label.setText(String.valueOf(p + 1));
-            if (isCurrent) {
+            setContentDescription("第 "+(p+1)+" 页"+(selected.contains(p) ? "，已选" : isCurrent ? "，当前页" : ""));
+            label.setText((selected.contains(p) ? "✓ " : "")+(p+1));
+            if ((isCurrent && selected.isEmpty()) || selected.contains(p)) {
                 frame.setStroke(dp(2), Palette.primary(getContext()));
                 label.setTextColor(Palette.primary(getContext()));
             } else {

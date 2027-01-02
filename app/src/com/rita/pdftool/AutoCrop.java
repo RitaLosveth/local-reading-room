@@ -90,10 +90,23 @@ public final class AutoCrop {
      * 长条漫画页（2400×9000）会到十几万次调用，卡得肉眼可见。
      */
     public static Rect detect(Bitmap bm) {
+        return detect(bm, false);
+    }
+
+    static Rect detect(Bitmap bm, boolean black) {
         if (bm == null || bm.isRecycled()) return null;
         final int w = bm.getWidth(), h = bm.getHeight();
         if (w < 16 || h < 16) return null;
-        return detect(w, h, (y, out) -> bm.getPixels(out, 0, w, 0, y, w, 1));
+        return detect(w, h, (y, out) -> bm.getPixels(out, 0, w, 0, y, w, 1), black);
+    }
+
+    static Rect detect(int w, int h, RowSource src, boolean black) {
+        if (!black || src == null) return detect(w,h,src);
+        // Invert only the sampled row, preserving alpha and the original bitmap.
+        return detect(w,h,(y,out) -> {
+            src.readRow(y,out);
+            for (int i=0; i<w; i++) out[i] ^= 0x00ffffff;
+        });
     }
 
     /** 与 {@link #detect(Bitmap)} 同一套算法，但像素从 {@link RowSource} 来（便于单测） */

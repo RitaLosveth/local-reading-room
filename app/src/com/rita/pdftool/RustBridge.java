@@ -119,6 +119,7 @@ public final class RustBridge {
 
     /** 页数；-1 表示句柄无效 */
     public static native int nativePageCount(long handle);
+    static native String nativePageText(long handle, int index);
 
     /**
      * 第 index 页的原始尺寸，打包进一个 long。

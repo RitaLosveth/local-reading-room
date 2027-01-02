@@ -62,9 +62,9 @@ jobs:
 
       - name: 配置 Rust 工具链并运行 Rust 集成测试
         uses: dtolnay/rust-toolchain@stable
-      - name: 运行 Rust 5 套集成测试
+      - name: 运行 Rust 6 套集成测试
         working-directory: rust
         run: |
-          for t in blit_test pdf_shell_test outline_test destination_test gif_attachment_test; do
+          for t in blit_test pdf_shell_test outline_test destination_test gif_attachment_test page_text_test; do
             cargo test --locked --test "$t"
           done

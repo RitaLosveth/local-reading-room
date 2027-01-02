@@ -865,6 +865,21 @@ mod destination;
 mod gif_attachment;
 mod gif_core;
 mod outline;
+mod page_text;
+
+#[no_mangle]
+pub extern "system" fn Java_com_rita_pdftool_RustBridge_nativePageText(
+    env: JNIEnv, _cls: JClass, handle: jlong, index: jint,
+) -> jstring {
+    catch_unwind(AssertUnwindSafe(|| {
+        if handle == 0 || index < 0 { return None; }
+        // The caller owns the handle on this worker until nativeClose.
+        let doc = unsafe { &*(handle as *const Doc) };
+        let text = page_text::extract(doc.pdf, index as usize)?;
+        env.new_string(text).ok().map(|s| s.into_raw())
+    })).ok().flatten().unwrap_or(std::ptr::null_mut())
+}
+
 mod pdf_shell;
 use outline::OUTLINE_MAX_ENTRIES;
 use pdf_shell::detect_pdf_start;

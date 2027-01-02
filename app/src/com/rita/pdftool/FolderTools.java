@@ -30,6 +30,10 @@ final class FolderTools {
         return path == null ? fallback : options(c).getInt("order."+kind+":"+path, fallback);
     }
 
+    static void setCover(Context c,int kind,String path,String file) {
+        options(c).edit().putString("cover."+kind+":"+path,file).apply();
+    }
+
     static String cover(Context c,int kind,String folder) {
         return options(c).getString("cover."+kind+":"+folder,null);
     }

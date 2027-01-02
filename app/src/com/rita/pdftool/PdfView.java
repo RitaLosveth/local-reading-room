@@ -675,9 +675,16 @@ public class PdfView extends View {
     }
 
     public PdfView(Context c) { this(c, null); }
+    private int preloadPages;
+
+    void refreshPreload() {
+        preloadPages = PageTools.preload(getContext());
+        invalidate();
+    }
 
     public PdfView(Context c, AttributeSet a) {
         super(c, a);
+        preloadPages = PageTools.preload(c);
         bgPaint.setColor(Color.BLACK);
         // 1.14.11 / L8：自绘控件默认不参与无障碍树，显式声明可聚焦，
         // TalkBack 才会把「第 X 页，共 Y 页」读出来（否则是一片空白）。
@@ -2673,8 +2680,7 @@ public class PdfView extends View {
 
         int first = firstVisible(minY);
         int last = first;
-        while (last < pageCount && pageTops[last] <= maxY) last++;
-        last = Math.min(last, pageCount - 1);
+        while (last+1 < pageCount && pageTops[last+1] < maxY) last++;
 
         // 🔴 先请求**可见页**，再请求预取（1.10.0 修「滑快了加载不过来」）。
         //
@@ -2689,7 +2695,7 @@ public class PdfView extends View {
             enqueueRender(i, i == current);
         }
 
-        // 预取：上下各 2 页。
+        // 按档位向前后预取，正常设备默认各 2 页。
         //
         // 原来是各 1 页，翻页时会「先看到灰色占位块、位图到了才弹出来」——
         // 长条页一张要渲一两百毫秒，滑快一点预取那页还没好，看着就是闪。
@@ -2704,7 +2710,7 @@ public class PdfView extends View {
         // 多预取就是纯浪费预算。
         final boolean longPage = pageHeights != null && current >= 0
                 && current < pageHeights.length && pageHeights[current] > getHeight();
-        final int prefetch = longPage ? 1 : 2;
+        final int prefetch = longPage ? Math.min(1,preloadPages) : preloadPages;
         for (int k = prefetch; k >= 1; k--) {
             if (first - k >= 0) enqueueRender(first - k, false);
             if (last + k < pageCount) enqueueRender(last + k, false);
@@ -2738,7 +2744,7 @@ public class PdfView extends View {
         // 快速翻页时当前页排在 4 个预取任务后面 → 空白等渲染。
         enqueueRender(current, true);
 
-        // 预取：翻页方向的**前后各 2 页**。
+        // 按档位预取相邻页。
         //
         // 横向模式原来完全没有预取——只有 onDraw 画到某页时才请求它。
         // 翻页时下一页必然还没渲好，先看到灰块、再弹出图，
@@ -2748,7 +2754,7 @@ public class PdfView extends View {
         // 从左往右读（dir=1）时下一页在右边（index 增大）；
         // 从右往左读（dir=-1）时下一页在左边，但**逻辑 index 还是增大**，
         // 所以预取永远取 i±k 即可，dir 只影响画在哪边。
-        for (int k = 2; k >= 1; k--) {
+        for (int k = preloadPages; k >= 1; k--) {
             if (current + k < pageCount) enqueueRender(current + k, false);
             if (current - k >= 0) enqueueRender(current - k, false);
         }
@@ -2792,10 +2798,6 @@ public class PdfView extends View {
         for (int d : DRAW_ORDER) {
             int i = current + d;
             if (i < 0 || i >= pageCount) continue;
-            // ⚠️ 这里不请求 current（上面第 1908 行已经请求过了，且在预取之前）。
-            // 只补请求 current±1 这两个「会露出边缘」的相邻页 ——
-            // drawPage() 里已不再统一请求（见其注释），所以谁画谁负责。
-            if (i != current) enqueueRender(i, false);
             float ratio = Math.max(0.05f, effectiveRatio(i));
             float fitW = Math.min(availW, availH / ratio);
             float pw = fitW * scale;
@@ -2803,6 +2805,8 @@ public class PdfView extends View {
             float left = (vw - pw) / 2f + dir * (i - current) * stride + off;
             float top = (vh - ph) / 2f;
             if (left > vw || left + pw < 0) continue;
+            // With preloading off, request a neighbor only once a swipe reveals it.
+            if (i != current && preloadPages == 0) enqueueRender(i, false);
             drawPage(canvas, i, left, top, pw, ph);
         }
     }

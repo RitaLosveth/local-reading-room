@@ -47,6 +47,16 @@ public class AutoCropTest {
     }
 
     public static void main(String[] args) {
+        AutoCrop.RowSource blackBorder=(y,row) -> {
+            java.util.Arrays.fill(row,BLACK);
+            if (y>=87 && y<820) java.util.Arrays.fill(row,53,721,WHITE);
+        };
+        AutoCrop.Rect rect=AutoCrop.detect(800,900,blackBorder,true);
+        check("黑边不丢正文",rect!=null && rect.left==53 && rect.right==721
+                && rect.top==87 && rect.bottom==820,s(rect));
+        check("白边模式保留黑框",AutoCrop.detect(800,900,blackBorder,false)==null,"");
+        check("全黑不裁",AutoCrop.detect(600,800,(y,row)->java.util.Arrays.fill(row,BLACK),true)==null,"");
+        check("透明边缘保留透明度",AutoCrop.detect(600,800,(y,row)->java.util.Arrays.fill(row,0x00ffffff),true)==null,"");
         // ===== 用例 1：四边都要精确到像素 =====
         // 800x2400 → step = max(1, min(800,2400)/200) = 4
         {

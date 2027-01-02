@@ -223,7 +223,7 @@ if [ -d "$RUST_DIR" ] && command -v cargo >/dev/null 2>&1; then
   #   · pdf_shell_test —— 外壳识别与 startxref 溢出的边界（18 条）
   #   · outline_test   —— 大纲遍历、防环、深度/条目上限（7 条）
   # destination_test 使用真实 PDF 和生产目的地解析器。
-  for T in blit_test pdf_shell_test outline_test destination_test gif_attachment_test; do
+  for T in blit_test pdf_shell_test outline_test destination_test gif_attachment_test page_text_test; do
     echo "  --- $T ---"
     if ! ( cd "$RUST_DIR" && cargo test --locked --quiet --test "$T" ) > "build/rust-$T.log" 2>&1; then
       cat "build/rust-$T.log"
@@ -238,8 +238,10 @@ echo "=== [6/8] javac 编译 ==="
 #   commons-compress（7z，Apache-2.0）+ xz（LZMA，Public Domain）+ commons-io（Apache-2.0）
 # 只影响 Java 编译期与 d8 输入，不改动 Rust 侧。
 python "$SCRIPT_DIR/tools/prepare_libvlc.py" build/libvlc
+python "$SCRIPT_DIR/tools/prepare_ocr.py" build/ocr
+OCR_JAR=$(cygpath -m "$PROJ_ABS/build/ocr/classes.jar" 2>/dev/null || echo "$PROJ_ABS/build/ocr/classes.jar")
 VLC_JAR=$(cygpath -m "$PROJ_ABS/build/libvlc/classes.jar" 2>/dev/null || echo "$PROJ_ABS/build/libvlc/classes.jar")
-JARCP=";$VLC_JAR"
+JARCP=";$VLC_JAR;$OCR_JAR"
 if [ -d "$SCRIPT_DIR/libs" ]; then
   for j in "$SCRIPT_DIR"/libs/*.jar; do
     [ -f "$j" ] || continue
@@ -286,7 +288,7 @@ if [ -d "$SCRIPT_DIR/libs" ]; then
     JARS="$JARS $(cygpath -m "$j" 2>/dev/null || echo "$j")"
   done
 fi
-"$BT/d8.bat" --release --min-api $MIN_SDK --lib "$PLATFORM" --output build/dex build/classes-input.jar "$VLC_JAR" $JARS
+"$BT/d8.bat" --release --min-api $MIN_SDK --lib "$PLATFORM" --output build/dex build/classes-input.jar "$VLC_JAR" "$OCR_JAR" $JARS
 
 SCRIPT_DIR_LOCAL="$SCRIPT_DIR"
 python "$SCRIPT_DIR_LOCAL/pack.py" "$PROJ_ABS"

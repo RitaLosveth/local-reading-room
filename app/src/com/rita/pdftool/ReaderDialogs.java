@@ -127,10 +127,6 @@ final class ReaderDialogs {
     static void showPageBrowser(PdfActivity a) {
         final int total = a.pdfView.getPageCount();
         if (total <= 0) return;
-        if (total == 1) {
-            a.toast("单页文档不需要总览");
-            return;
-        }
 
         if (a.thumbs != null && a.thumbs.isReady()) {
             new PageBrowser(a, a.thumbs, a.pdfView.getCurrentPage(),

@@ -160,7 +160,7 @@ public class PdfActivity extends BaseActivity
         // 放在 onResume 是因为设置页是另一个 Activity，改完返回时视图还活着、
         // 直接用现有入口重排即可，不必重开文档。
         applyLayoutPrefsIfChanged();
-        if (pdfView != null) pdfView.setAnimationPaused(false);
+        if (pdfView != null && spread == null) pdfView.setAnimationPaused(false);
     }
 
     /**
@@ -228,6 +228,10 @@ public class PdfActivity extends BaseActivity
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        if (b!=null) {
+            pendingOutput=b.getIntArray("output.pages");
+            outputSource=b.getString("output.source");
+        }
         sessionMode = new ReadingSession(this, b);
         Debug.init(this);
         if (Debug.ON) Debug.log("PdfActivity onCreate");
@@ -651,6 +655,11 @@ public class PdfActivity extends BaseActivity
 
     /** 位置恢复 + 真正 open（主线程） */
     void openResolved(String p) {
+        if (spread != null) {
+            spread.dismiss();
+            spread = null;
+            pdfView.setAnimationPaused(false);
+        }
         jumpReturn = null;
         beforeDrag = null;
         jumps.dismiss();
@@ -813,6 +822,26 @@ public class PdfActivity extends BaseActivity
         Prefs.markRead(path);
     }
 
+    SpreadReader spread;
+    boolean canSavePageOptions() {
+        return !sessionMode.temporary && path!=null && !Prefs.isTransientPath(path);
+    }
+    int[] pendingOutput;
+    String outputSource;
+    Thread exportJob;
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
+        super.onActivityResult(request,result,data);
+        if (request!=PageTools.OUTPUT) return;
+        int[] pages=pendingOutput;
+        String source=outputSource;
+        pendingOutput=null; outputSource=null;
+        if (result!=RESULT_OK || data==null || data.getData()==null || pages==null) return;
+        if (source==null || !source.equals(path)) { toast("文档已切换，导出已取消"); return; }
+        java.util.List<Integer> selection=new java.util.ArrayList<>();
+        for (int index:pages) selection.add(index);
+        new PageTools(this).export(selection,data.getData());
+    }
+
     ReaderFolder folder;
     void updateFolder() {
         if (folder != null && folder.enabled() && !sessionMode.temporary)
@@ -821,6 +850,8 @@ public class PdfActivity extends BaseActivity
 
     void addSessionActions(java.util.List<String> labels, java.util.List<Runnable> actions) {
         if (!progressWritable || path == null || !pdfView.isPositionReady()) return;
+        labels.add("页面工具 · 双页、封面、重要页与导出");
+        actions.add(() -> new PageTools(this).menu());
         if (!sessionMode.temporary) jumps.menu(labels, actions, path, false, this::restoreJump);
         if (!sessionMode.temporary && folder != null && folder.available) {
             labels.add(folder.enabled() ? "取消本目录阅读偏好" : "本目录记住阅读方式、方向、裁边与缩放");
@@ -975,6 +1006,11 @@ public class PdfActivity extends BaseActivity
         if (pdfView.isAtEnd()) {
             page = total - 1;
             ratio = 1f;
+        }
+        // The underlying view stays put until the full-screen reader closes.
+        if (spread != null && spread.resumePage() >= 0) {
+            page = spread.resumePage();
+            ratio = page == total-1 ? 1f : 0f;
         }
 
         // 位置没变就别写（SharedPreferences 的 apply 虽然异步落盘，
@@ -1879,13 +1915,9 @@ public class PdfActivity extends BaseActivity
     }
 
     void searchPdfText() {
-        if (android.os.Build.VERSION.SDK_INT < 35) {
-            toast("正文搜索需要 Android 15 或更新版本");
-            return;
-        }
         if (path == null || isComicDocument() || !pdfView.isPositionReady()) return;
         pdfView.setAutoReading(false);
-        final String opened = path, password = pendingPassword;
+        final String opened = path, password = PdfEngine.rememberedPassword(path);
         ReaderSearch.ask(this, "搜索 PDF 正文", query -> ReaderSearch.run(this, query,
                 () -> PdfTextSearch.find(opened, password, query), hit -> {
                     if (opened.equals(path)) jumpWithReturn(hit.chapter);
@@ -2048,6 +2080,10 @@ public class PdfActivity extends BaseActivity
     protected void onSaveInstanceState(Bundle out) {
         sessionMode.save(out);
         super.onSaveInstanceState(out);
+        if (pendingOutput!=null) {
+            out.putIntArray("output.pages",pendingOutput);
+            out.putString("output.source",outputSource);
+        }
         chromeLock.save(out);
         if (path != null) out.putString(STATE_PATH, path);
         if (readOrderKey != null) out.putString(STATE_READ_ORDER_KEY, readOrderKey);
@@ -2055,6 +2091,11 @@ public class PdfActivity extends BaseActivity
 
     @Override
     protected void onDestroy() {
+        if (exportJob!=null) exportJob.interrupt();
+        if (spread != null) {
+            spread.dismiss();
+            spread = null;
+        }
         ++openRequest;
         cancelVolumeSearch();
         if (volumeDialog != null) volumeDialog.dismiss();

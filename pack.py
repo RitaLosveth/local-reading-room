@@ -178,6 +178,11 @@ for name in ("libvlc.so", "libvlcjni.so"):
         sys.exit("Missing prepared LibVLC library: " + native)
     natives.append(("lib/%s/%s" % (ALLOWED_ABI, name), native))
 
+from tools.prepare_ocr import MODELS, NATIVE
+ocr_dir = os.path.join(BUILD, "ocr")
+for name in NATIVE:
+    natives.append((f"lib/{ALLOWED_ABI}/{name}", os.path.join(ocr_dir, "jni", ALLOWED_ABI, name)))
+
 # ZIP alignment alone cannot repair ELF segment alignment. Check every bundled library.
 for apk_path, disk in natives:
     with open(disk, "rb") as native_file:
@@ -185,6 +190,9 @@ for apk_path, disk in natives:
 
 shutil.copy(base, unsig)
 z = zipfile.ZipFile(unsig, "a", zipfile.ZIP_DEFLATED)
+for name in MODELS:
+    z.write(os.path.join(ocr_dir, name), "assets/tessdata/" + name)
+z.write(os.path.join(PROJ, "..", "third_party", "ocr", "NOTICE.txt"), "assets/ocr-NOTICE.txt")
 for f in dexs:
     z.write(os.path.join(BUILD, "dex", f), f)
 print("    加入 dex:", dexs)

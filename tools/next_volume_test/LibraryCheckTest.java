@@ -339,6 +339,67 @@ public class LibraryCheckTest {
         for (Entry row : rows) if (key(row).toLowerCase(Locale.ROOT).contains(term)) n++;
         return n;
     }
+    private static void pageTools() {
+        expect(PageChoices.parse("1,3-5，4",5).toString().equals("[0, 2, 3, 4]"),"page selection");
+        for (String spec:new String[]{"0","3-1","1-201","1,","1-2-3",""}) {
+            try { PageChoices.parse(spec,200); throw new AssertionError("bad range"); }
+            catch (IllegalArgumentException expected) { expect(true,"range bounds"); }
+        }
+        for (boolean cover:new boolean[]{false,true}) for (int total=1;total<15;total++) {
+            int at=0;
+            while (at<total) {
+                if (PageChoices.spreadStart(at,cover)!=at) throw new AssertionError("spread start");
+                int count=PageChoices.count(at,total,true,cover);
+                if (PageChoices.spreadStart(at+count-1,cover)!=at) throw new AssertionError("spread end");
+                at+=count;
+            }
+            expect(at==total,"exact cover and last page");
+        }
+        expect(PageChoices.parse("1-200,200",201).size()==200,"200 unique images");
+        expect(PageChoices.parse("1-30,3",40,30).size()==30,"30 unique PDF pages");
+        for (String range:new String[]{"1-31","1-30,31","1,3-32","0-5","2147483648"}) {
+            try { PageChoices.parse(range,100,30); throw new AssertionError("invalid range "+range); }
+            catch (IllegalArgumentException expected) { expect(true,"PDF bounds"); }
+        }
+        for (boolean cover:new boolean[]{true,false}) {
+            for (int total=1;total<=101;total++) {
+                int anchor=total-1, count=0;
+                while (anchor>=0) {
+                    PageChoices.Group g=new PageChoices.Group(anchor,total,PageChoices.LANDSCAPE,true,cover);
+                    if (g.sourceAt(0,true)!=anchor || g.sourceAt(0,false)!=g.first ||
+                            g.neighbor(true)!=anchor+1) throw new AssertionError("RTL spread order");
+                    count+=g.size;
+                    anchor=g.neighbor(false);
+                }
+                if (count!=total) throw new AssertionError("reverse navigation");
+            }
+            expect(true,"RTL reverse navigation");
+        }
+        for (int mode=0;mode<3;mode++) {
+            PageChoices.Group single=new PageChoices.Group(4,10,mode,mode!=PageChoices.LANDSCAPE,true);
+            expect(single.first==4 && single.size==1,"portrait/split uses original page");
+        }
+        for (int angle:new int[]{0,90,180,270}) {
+            boolean sideways=angle%180!=0;
+            int w=sideways ? 900 : 1601, h=sideways ? 1601 : 900;
+            for (boolean rtl:new boolean[]{true,false}) {
+                PageChoices.Slice a=new PageChoices.Slice(w,h,angle,true,false,rtl);
+                PageChoices.Slice b=new PageChoices.Slice(w,h,angle,true,true,rtl);
+                expect(a.split && b.split && a.width+b.width==1601 && a.height==900
+                        && a.left==(rtl ? 800 : 0) && b.left==(rtl ? 0 : 800),"odd split "+angle);
+                expect(!new PageChoices.Slice(h,w,angle,true,false,rtl).split,"portrait stays whole");
+            }
+        }
+        for (float ratio:new float[]{0.01f,0.4f,1f,1.414f,8f,75f,9000f}) {
+            int[] size=PageChoices.renderSize(ratio,4096,1500000);
+            expect(size[0]>=1 && size[1]>=1 && size[0]<=4096 && size[1]<=4096
+                    && size[0]*size[1]<=1500000,"bounded raster");
+        }
+        for (float ratio:new float[]{0f,-1f,Float.NaN,Float.POSITIVE_INFINITY}) {
+            try { PageChoices.renderSize(ratio,1024,100000); throw new AssertionError("invalid ratio"); }
+            catch (IllegalArgumentException expected) { expect(true,"invalid ratio rejected"); }
+        }
+    }
     private static void collections() {
         SubtitleTrack captions=SubtitleTrack.parse("\ufeff1\r\n00:00:01,100 --> 00:00:03,200\r\n<i>甲</i>\r\n乙\r\n\r\n"
                 + "00:02.10 --> 00:04.00 align:start\n丙\n\n"
@@ -424,6 +485,7 @@ public class LibraryCheckTest {
         partialBatch();
         ordinaryFiles();
         folders();
+        pageTools();
         collections();
         search();
         System.out.println("LibraryCheckTest PASS: " + assertions);
