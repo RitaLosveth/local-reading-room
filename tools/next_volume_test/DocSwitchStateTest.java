@@ -48,17 +48,12 @@ public class DocSwitchStateTest {
         check("P0-1 applyPerDocumentPrefs 在 pdfView.open 之后",
                 openCall > 0 && applyCall > openCall);
 
-        // P0-3：导出备份写盘必须在后台线程，不能在 onActivityResult 主线程里写。
-        //
-        // ⚠️ 这条断言 1.13.x 之后改过两次形状，别照老版抄：
-        //   1.9.x 时写盘代码直接内联在 onActivityResult 里，
-        //         于是断言是「onActivityResult 往后 1200 字符内有 new Thread(」；
-        //   后来抽成了 writeBackupTo(uri, text)，onActivityResult 只剩一行转调，
-        //         那个 1200 字符窗口里已经没有 new Thread 了 —— 断言假失败（实测 1.13.4 后一直红着）。
-        //   现在改成追两层：onActivityResult 必须转调 writeBackupTo，
-        //         而 writeBackupTo 体内必须有 new Thread。
-        //   这样不管以后是内联还是再抽一层，只要「写盘在后台」这件事还在，就不会误报。
-        int arAt = main.indexOf("protected void onActivityResult");
+        // 系统结果先经过锁屏验证，再分发至 MainActivity 的备份分支。
+        String gate = readAll(findSource("ProtectedActivity.java"));
+        int resultAt = gate.indexOf("protected final void onActivityResult");
+        int arAt = main.indexOf("protected void contentResult");
+        check("P0-3 验证后分发系统结果",
+                resultAt > 0 && gate.indexOf("contentResult(request,result,data)", resultAt) > resultAt);
         int writeCallAt = arAt > 0 ? main.indexOf("writeBackupTo(", arAt) : -1;
         int writerAt = main.indexOf("private void writeBackupTo(");
         int threadAt = writerAt > 0 ? main.indexOf("new Thread(", writerAt) : -1;

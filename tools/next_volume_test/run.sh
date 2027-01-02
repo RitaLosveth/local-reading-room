@@ -49,6 +49,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/NovelPaper.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelTypography.java" \
       "$PROJ/app/src/com/rita/pdftool/BookRecordStore.java" \
+      "$PROJ/app/src/com/rita/pdftool/PrivacyScope.java" \
       "$PROJ/app/src/com/rita/pdftool/Prefs.java" \
       "$PROJ/app/src/com/rita/pdftool/UiPreset.java" \
       "$SCRIPT_DIR/UiPresetTest.java" \
@@ -119,6 +120,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/ShelfSwipeOrder.java" \
       "$SCRIPT_DIR/ShelfSwipeOrderTest.java" \
       "$SCRIPT_DIR/EpubCoverTest.java" \
+      "$SCRIPT_DIR/PrivacyScopeTest.java" \
       "$SCRIPT_DIR/LibraryReliabilityTest.java" \
       "$PROJ/app/src/com/rita/pdftool/LibraryCheck.java" \
       "$PROJ/app/src/com/rita/pdftool/DuplicateRemoval.java" \
@@ -127,6 +129,8 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/ResourceSearch.java" \
       "$SCRIPT_DIR/LibraryCheckTest.java" \
       "$SCRIPT_DIR/ImageFolderTest.java"
+
+java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.PrivacyScopeTest
 
 echo "=== 运行：读完自动接下一卷 ==="
 java -Dfile.encoding=UTF-8 -cp "$CP" com.rita.pdftool.NextVolumeTest

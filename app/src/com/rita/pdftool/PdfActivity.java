@@ -145,9 +145,9 @@ public class PdfActivity extends BaseActivity
     private TextView floatPill;
     private Runnable floatPillHideTask;
 
-    @Override
-    protected void onResume() {
-        super.onResume();
+    @Override protected boolean privateContent() { return PrivacyScope.hidden(path); }
+
+    @Override protected void resumeContent() {
         if (favorite != null) favorite.refresh();
         // 阅读页要 120Hz（1.14.3）。放 onResume 而不是 onCreate：窗口属性在
         // 切后台/回前台、旋转重建时都可能被系统重置，每次回来都重新声明一遍最稳。
@@ -191,6 +191,7 @@ public class PdfActivity extends BaseActivity
 
     @Override
     protected void onPause() {
+        if (!hasContent()) { super.onPause(); return; }
         super.onPause();
         cancelVolumeSearch();
         cancelAutoHide();
@@ -226,8 +227,7 @@ public class PdfActivity extends BaseActivity
     }
 
     @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
+    protected void createContent(Bundle b) {
         if (b!=null) {
             pendingOutput=b.getIntArray("output.pages");
             outputSource=b.getString("output.source");
@@ -829,8 +829,7 @@ public class PdfActivity extends BaseActivity
     int[] pendingOutput;
     String outputSource;
     Thread exportJob;
-    @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
-        super.onActivityResult(request,result,data);
+    @Override protected void contentResult(int request,int result,android.content.Intent data) {
         if (request!=PageTools.OUTPUT) return;
         int[] pages=pendingOutput;
         String source=outputSource;
@@ -2078,6 +2077,7 @@ public class PdfActivity extends BaseActivity
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
+        if (!hasContent()) { super.onSaveInstanceState(out); return; }
         sessionMode.save(out);
         super.onSaveInstanceState(out);
         if (pendingOutput!=null) {

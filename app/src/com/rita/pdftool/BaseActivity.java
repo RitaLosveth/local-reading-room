@@ -1,18 +1,14 @@
 package com.rita.pdftool;
 
-import android.app.Activity;
 import android.content.res.Configuration;
-import android.os.Bundle;
 import android.view.Window;
 import android.view.WindowManager;
 
 /** Activity 基类：统一边距与状态栏处理 */
-public class BaseActivity extends Activity {
+public abstract class BaseActivity extends ProtectedActivity {
 
     @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
-        Prefs.init(this);
+    protected void prepareWindow() {
         applyTheme();
         // 内容延伸到状态栏下方
         Window w = getWindow();

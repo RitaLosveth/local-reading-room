@@ -78,6 +78,9 @@ final class ReadingStats {
         return result;
     }
     static void show(MainActivity host) {
+        // Old day totals and hashes cannot be split by folder. Do not infer a public subtotal.
+        if (PrivacyScope.current.locked) { host.promptPrivateFolders(true); return; }
+        PrivacyScope scope = PrivacyScope.current;
         boolean recording = enabled(host);
         new Thread(() -> {
             Calendar calendar = Calendar.getInstance();
@@ -131,7 +134,7 @@ final class ReadingStats {
             }
             text.append("\n\n日历沿用已有记录，按板块、观看用时和排行从本版开始。完成数按文件去重，仅计正常阅读或播放会话，临时模式不计入。");
             host.runOnUiThread(() -> {
-                if (host.isFinishing() || host.isDestroyed()) return;
+                if (host.isFinishing() || host.isDestroyed() || scope != PrivacyScope.current) return;
                 ScrollView scroll = new ScrollView(host);
                 TextView detail = Ui.text(host, text.toString(), 14, Palette.textMain(host));
                 int pad=Ui.dp(host,20);

@@ -1,5 +1,25 @@
 # 项目维护与产物保留
 
+## 2027-01-02 · 本地阅览室 v1.35.0（203）
+
+- [第六批应用锁与隐私目录](实施计划.md) · [正式版](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.35.0)。隐私设置单独保存在本机，授权只在当前进程有效。升级不会自动开启保护，手动备份不携带保护设置。
+- Git Bash 执行 `bash build.sh app`，包名沿用 `com.rita.pdftool`。与 v1.34.0 的签名证书 SHA-256 均为 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`。
+- `app/build/final.apk` 和 `dist/本地阅览室-v1.35.0.apk` 均为 65,377,536 字节，SHA-256 为 `d6ca6b475f5897d092d892be6eb6aaaf51ab4cea090b2fd8281319eaf7eaa16f`。公开附件名为 `local-reading-room-v1.35.0.apk`。
+- 桌面 6 套回归、Rust 42 项集成测试、构建与界面检查、API 24 守卫和资源 Lint 通过。核对了 6 处版本、5 个本地安装包的校验值和 9 个原生库的 16 KiB 对齐。
+- Android 15 模拟器以系统 PIN 验证。测试时打开智能书库弹窗再切到后台，返回并解锁应用后只显示普通文件，未遗留旧窗口。用同名文件验证两组目录的显示与隐藏，验收截图保留在 `build/qa-1.35.0/`。未在实体机上验证指纹、人脸或厂商最近任务界面。
+
+## 2027-01-02 · v1.34.0（202）交接与项目清理
+
+[第五批验收与第六批接续建议](实施计划.md) · [正式版](https://github.com/RitaLosveth/local-reading-room/releases/tag/v1.34.0) · [发布提交 `5112aa5` 的 CI](https://github.com/RitaLosveth/local-reading-room/actions/runs/53264681219)
+
+- **本次只整理文档和本地构建目录。** 应用版本、签名、安装包和发布标签保持不变。下面的旧版记录反映各自发版时的状态。
+- **清理范围。** 已将 32 个文件或目录移入 Windows 回收站，共 2,519 个文件、1,810,802,302 字节（约 1.69 GiB），未清空回收站。该数值是移出项目的文件逻辑大小。编译缓存和中间产物占 2,511 个文件，另有 7 份临时日志和 1 份已逐字收录于 `CHANGELOG.md` 的 v1.28.0 发版说明。
+- **可重新生成的内容。** 包括 `rust/target/`、构建脚本写入的 `rust/.cargo/config.toml`、`third_party/unrar/out/`、`tools/__pycache__/` 和 `app/build/` 下的编译中间产物。清理后执行 `python -B tools/clean_cache.py --dry-run`，未发现剩余编译缓存。
+- **保留与核验。** 清理前后 94 个文件的 SHA-256 一致，涵盖本地项目指引、签名密钥、最终 APK 及签名附属文件、`dist/` 下的 4 个正式 APK 和说明及校验清单、`build/dependencies/` 下的 4 个依赖文件和 5 个验收目录的 79 张截图。
+- **再次验证。** 6 处版本信息、4 个分发包校验值和 9 个 ARM64 原生库的 16 KiB ELF 对齐均通过。v1.34.0 和 v1.33.1 使用同一证书。最终 APK 为 65,377,536 字节，`app/build/final.apk`、`dist/本地阅览室-v1.34.0.apk` 和 GitHub 附件的 SHA-256 均为 `e069da278af5889109adc7f084451310fb25ef8956c2659c9b6821c04e802941`。
+
+下次改动应用时按文末的完整构建流程生成编译缓存。只需核对现有安装包时可直接运行文末的只读检查。
+
 ## 2027-01-01 · 本地阅览室 v1.29.0（196）
 
 - 使用 Git Bash 运行 `bash build.sh app`。包名沿用 `com.rita.pdftool`，与 v1.28.0 的证书 SHA-256 相同，均为 `c98759c2bb7a99c8eadbb3d664439c0157bc09c41e9da5fed4eddf69484d78af`。

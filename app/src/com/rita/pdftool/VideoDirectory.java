@@ -60,6 +60,7 @@ final class VideoDirectory {
                 if (subtitleFor != null ? dir || SubtitleTrack.match(subtitleFor,name)==0
                         : !dir && !VideoFormats.accepts(name, null)) continue;
                 Uri child = Uri.fromFile(file);
+                if (LocalDocuments.hidden(child)) continue;
                 if (dir ? VideoFolderBlocks.blocks(child, blocked) : !file.isFile()) continue;
                 if (!file.getCanonicalFile().equals(file.getAbsoluteFile())) continue;
                 children.add(new Child(child, name, dir, file.lastModified(), dir ? -1 : file.length()));
@@ -78,6 +79,7 @@ final class VideoDirectory {
                         && id.startsWith(".", Math.max(id.lastIndexOf('/'), id.indexOf(':')) + 1)) continue;
                 boolean dir = Document.MIME_TYPE_DIR.equals(mime);
                 Uri child = DocumentsContract.buildDocumentUriUsingTree(parent, id);
+                if (LocalDocuments.hidden(child)) continue;
                 if (subtitleFor != null ? !dir && SubtitleTrack.match(subtitleFor,name)>0
                         : dir ? !VideoFolderBlocks.blocks(child, blocked) : VideoFormats.accepts(name, mime))
                     children.add(new Child(child, name, dir, cursor.getLong(3), cursor.isNull(4) ? -1 : cursor.getLong(4)));

@@ -23,6 +23,7 @@ public class MoreView extends LinearLayout {
         READING("翻页与自动阅读", "阅读方式 · 页间距 · 裁边与自动收起", R.drawable.ic_settings_reading),
         LIBRARY("书库与扫描", "智能书库 · 重复检测 · 目录管理", R.drawable.ic_folder),
         VIDEO("视频", "缩略图 · 续播 · 自动播放与目录", R.drawable.ic_media_video),
+        PRIVACY("隐私与安全", "应用锁 · 隐私目录 · 截图保护", R.drawable.reader_lock),
         RECORDS("记录与备份", "导出 / 导入 · 重新关联 · 清空记录", R.drawable.ic_settings_records),
         ADVANCED("高级与维护", "渲染 · 缓存 · 清理与重置", R.drawable.ic_gear),
         ABOUT("关于", "版本 · 更新 · 引擎 · 诊断", R.drawable.ic_settings_records);
@@ -202,6 +203,7 @@ public class MoreView extends LinearLayout {
                 entry(Page.QUICK, quickCount() + " / 6 已开启"),
                 entry(Page.TYPOGRAPHY, ""),
                 entry(Page.LIBRARY, ""),
+                entry(Page.PRIVACY, Protection.on(Protection.APP) ? "已开启应用锁" : ""),
                 entry(Page.RECORDS, ""),
                 entry(Page.ADVANCED, ""),
                 entry(Page.ABOUT, BuildConfig.VERSION_NAME));
@@ -220,6 +222,7 @@ public class MoreView extends LinearLayout {
                 "左右 滚动 漫画 长按 动图 翻页 接卷 间距",
                 "排除文件夹 书库 隐藏 扫描范围 查重 系列 路径 书架显示 网格 列表 列数 捏合 封面比例 扩展名 标题行数 大小 日期 紧凑 快速滚动 首字定位",
                 "自动播放 连播 屏蔽文件夹 预览缓存",
+                "生物识别 指纹 密码 设备凭据 后台 时间 最近任务 遮挡 防截图 隐藏封面 三指 快速回首页",
                 "进度 清空 统计 收藏夹 重新关联 日历 排行",
                 "刷新率 画质 缓存 清理 恢复默认 调试",
                 "更新 版本 诊断 引擎"};
@@ -370,7 +373,15 @@ public class MoreView extends LinearLayout {
                         videoCacheRow("清理预览缓存"));
                 break;
             }
+            case PRIVACY:
+                privacySettings((MainActivity) ctx);
+                break;
             case RECORDS:
+                if (PrivacyScope.current.locked) {
+                    addGroup(null, detailRow(R.drawable.reader_lock, "验证后查看记录与备份",
+                            "统计和手动备份包含隐私目录的记录", "解锁", v -> ((MainActivity)ctx).promptPrivateFolders()));
+                    break;
+                }
                 addGroup(null,
                         detailRow(R.drawable.ic_settings_records, "导出记录", "阅读和视频记录 · 原文件另行复制",
                                 backupSummary(), v -> exportBackup()),
@@ -542,9 +553,76 @@ public class MoreView extends LinearLayout {
         if (excludedNovelValue != null) excludedNovelValue.setText(excludedCount(Prefs.SCOPE_NOVEL) + " 个");
     }
 
+    private void privacySettings(MainActivity host) {
+        PrivacyScope scope = PrivacyScope.current;
+        addGroup("身份验证",
+                switchRow(R.drawable.reader_lock, "应用锁", "使用系统生物识别或锁屏密码",
+                        Protection.on(Protection.APP), enabled -> host.verify(enabled ? "开启应用锁" : "关闭应用锁", () -> {
+                            Protection.set(Protection.APP, enabled);
+                            if (enabled) Protection.stopMedia(host);
+                            refreshCurrentSettings();
+                        }, this::refreshCurrentSettings)),
+                detailRow(R.drawable.ic_tune, "后台锁定时间", "应用锁与隐私目录共用",
+                        Protection.LABELS[Protection.delay()], v -> AppDialogs.builder(ctx)
+                        .setTitle("离开应用后锁定").setSingleChoiceItems(Protection.LABELS, Protection.delay(),
+                                (d, i) -> { Protection.delay(i); d.dismiss(); refreshCurrentSettings(); })
+                        .setNegativeButton("取消", null).show()));
+        addGroup("隐私目录",
+                detailRow(R.drawable.ic_folder, "添加隐私目录", "含子目录，仅在本应用内隐藏，不加密原件",
+                        "", v -> host.choosePrivateFolder()));
+        if (!scope.roots.isEmpty()) {
+            if (scope.locked) {
+                addGroup(null, detailRow(R.drawable.reader_lock, "解锁隐私目录", "验证后查看文件、统计和目录列表",
+                        "已锁定", v -> host.promptPrivateFolders()));
+            } else {
+                addGroup(null, detailRow(R.drawable.reader_lock, "立即锁定隐私目录", "收起文件、封面和相关记录",
+                                "已解锁", v -> {
+                                    Protection.lockFolders();
+                                    Protection.stopMedia(host);
+                                    host.recreate();
+                                }),
+                        clickRow("管理隐私目录", scope.roots.size() + " 个", v -> managePrivacy(host)));
+            }
+            addGroup(null, switchRow(R.drawable.ic_folder, "隐藏隐私封面", "解锁后仍隐藏书架封面和视频预览图",
+                    scope.concealCovers, value -> { Protection.set(Protection.COVERS, value); host.recreate(); }));
+        }
+        addGroup("屏幕与快捷操作",
+                switchRow(R.drawable.reader_lock, "遮挡最近任务", "应用锁开启或隐私目录已解锁时自动遮挡。Android 12 及以下同时防截图",
+                        Protection.on(Protection.RECENTS), value -> Protection.set(Protection.RECENTS, value)),
+                switchRow(R.drawable.reader_lock, "防止截图", "同时限制录屏与非安全投屏",
+                        Protection.on(Protection.SCREEN), value -> Protection.set(Protection.SCREEN, value)),
+                switchRow(R.drawable.ic_tune, "三指快速回首页", "三指同时轻触主界面或阅读页，停止播放并立即锁定已启用的保护",
+                        Protection.on(Protection.QUICK), value -> Protection.set(Protection.QUICK, value)));
+        addGroup(null, detailRow(R.drawable.ic_settings_records, "保护范围说明",
+                "手动备份、外部文件与后台播放", "", v -> AppDialogs.builder(ctx).setTitle("保护范围")
+                .setMessage("应用锁与隐私目录独立验证。锁定时隐藏无法确认路径的外部文件，直接打开需要验证。\n\n"
+                    + "原文件、系统文件选择器和手动导出的备份仍可由其他应用访问。隐私设置不随备份导出，恢复默认设置也不会解除保护。\n\n"
+                    + "开启应用锁或解锁隐私目录期间，离开应用会停止朗读，画中画和后台听视频暂停使用。若系统锁屏凭据被移除，需先重新设置。")
+                .setPositiveButton("知道了", null).show()));
+    }
+
+    private void managePrivacy(MainActivity host) {
+        PrivacyScope scope = PrivacyScope.current;
+        if (!scope.unlocked) return;
+        AppDialogs.builder(ctx).setTitle("选择要解除保护的目录")
+                .setItems(scope.roots.toArray(new String[0]), (d, i) -> {
+                    String root = scope.roots.get(i);
+                    AppDialogs.builder(ctx).setTitle("解除此目录的保护？")
+                            .setMessage(root + "\n\n保留文件和阅读记录，其他隐私目录继续受保护。")
+                            .setPositiveButton("验证并解除", (dialog, button) -> host.verify("解除目录保护", () -> {
+                                List<String> roots = new java.util.ArrayList<>(PrivacyScope.current.roots);
+                                roots.remove(root);
+                                Protection.saveRoots(host, roots);
+                                host.recreate();
+                            }, () -> host.toast("保持保护")))
+                            .setNegativeButton("取消", null).show();
+                }).setNegativeButton("返回", null).show();
+    }
+
     private String videoDirectoryLabel() {
         android.net.Uri tree = new VideoHistory(ctx).tree();
         if (!VideoHistory.isDocument(tree)) return "全局扫描";
+        if (LocalDocuments.hidden(VideoDirectory.root(tree))) return "已隐藏";
         try {
             String id = android.provider.DocumentsContract.getTreeDocumentId(tree);
             int slash = Math.max(id.lastIndexOf('/'), id.lastIndexOf(':'));
@@ -553,6 +631,7 @@ public class MoreView extends LinearLayout {
     }
 
     private void showBlockedVideoFolders(MainActivity main) {
+        if (PrivacyScope.current.locked) { main.promptPrivateFolders(); return; }
         VideoFolderBlocks blocks = new VideoFolderBlocks(main);
         java.util.Map<String, String> entries = blocks.entries();
         android.app.AlertDialog.Builder dialog = AppDialogs.builder(main).setTitle("已屏蔽文件夹");
@@ -1357,6 +1436,7 @@ public class MoreView extends LinearLayout {
 
     /** 管理某一类名单（PDF 排除目录 / 漫画屏蔽文件夹）：逐个取消，或清空 */
     private void manageExcluded(final int scope) {
+        if (PrivacyScope.current.locked) { ((MainActivity)ctx).promptPrivateFolders(); return; }
         final boolean comic = (scope == Prefs.SCOPE_COMIC);
         final boolean novel = scope == Prefs.SCOPE_NOVEL;
         final String title = novel ? "小说排除文件夹" : comic ? "漫画屏蔽文件夹" : "PDF 排除目录";
@@ -1431,7 +1511,7 @@ public class MoreView extends LinearLayout {
         if (checkingVideoRecords) return;
         MainActivity main = (MainActivity) ctx;
         VideoHistory history = new VideoHistory(ctx);
-        List<VideoHistory.Entry> recent = history.entries();
+        List<VideoHistory.Entry> recent = history.visibleEntries(false);
         if (recent.isEmpty()) {
             main.toast("视频最近列表为空");
             return;
@@ -1506,7 +1586,7 @@ public class MoreView extends LinearLayout {
     private View scanRootRow(String title, int scope) {
         String path = Prefs.scanRoot(scope);
         return detailRow(R.drawable.ic_folder, title + " 书库目录", "指定目录及其子目录",
-                path.isEmpty() ? "全局扫描" : Util.displayName(path),
+                path.isEmpty() ? "全局扫描" : PrivacyScope.hidden(path) ? "已隐藏" : Util.displayName(path),
                 v -> ((MainActivity) ctx).chooseScanRoot(scope, title));
     }
 

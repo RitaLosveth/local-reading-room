@@ -36,6 +36,11 @@ final class AppDialogs {
             theme = R.style.AppDialog;
         }
         return new AlertDialog.Builder(context, theme) {
+            @Override public AlertDialog create() {
+                AlertDialog dialog = super.create();
+                ProtectedActivity.protectDialog(context, dialog);
+                return dialog;
+            }
             @Override public AlertDialog show() {
                 AlertDialog dialog = super.show();
                 style(dialog);

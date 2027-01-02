@@ -84,6 +84,7 @@ final class VideoThumbnails {
     private static final class Target {
         final WeakReference<ImageView> view;
         final Request binding;
+        final PrivacyScope scope = PrivacyScope.current;
         final long generation;
 
         Target(ImageView imageView, Request binding, long generation) {
@@ -94,7 +95,7 @@ final class VideoThumbnails {
 
         boolean isCancelled() {
             ImageView iv = view.get();
-            return iv == null || binding.cancelled || generation != epoch;
+            return iv == null || binding.cancelled || generation != epoch || scope != PrivacyScope.current;
         }
     }
 
@@ -205,7 +206,7 @@ final class VideoThumbnails {
     }
 
     static void bind(ImageView view, Uri uri, long modified, boolean enabled) {
-        if (!enabled || uri == null) { reset(view); return; }
+        if (!enabled || uri == null || LocalDocuments.hideCover(uri)) { reset(view); return; }
         String key = documentKey(uri) + "\n" + modified;
         long generation = epoch;
         String alias = modified > 0 ? key : ALIASES.get(key);
@@ -223,7 +224,7 @@ final class VideoThumbnails {
     }
 
     static void bindFolder(ImageView view, Uri folder, Map<String, String> blocked, boolean enabled) {
-        if (!enabled || folder == null) { reset(view); return; }
+        if (!enabled || folder == null || LocalDocuments.hideCover(folder)) { reset(view); return; }
         long generation = epoch, folderGeneration = folderEpoch;
         VideoDirectory.Child previous = FOLDER_COVERS.get(folder);
         if (previous != null) {
@@ -408,6 +409,7 @@ final class VideoThumbnails {
                 children.sort((a, b) -> Util.naturalCompare(a.name, b.name));
                 for (VideoDirectory.Child child : children) {
                     if (cancelled.getAsBoolean() || attempts >= 4) break;
+                    if (LocalDocuments.hideCover(child.uri)) continue;
                     if (child.folder) {
                         if (queue.size() < 24) queue.addLast(child.uri);
                     } else {
@@ -475,7 +477,7 @@ final class VideoThumbnails {
             if (generation != epoch) return;
             for (Target t : targets) {
                 ImageView image = t.view.get();
-                if (image != null && !t.binding.cancelled && t.binding == image.getTag()) {
+                if (image != null && !t.isCancelled() && t.binding == image.getTag()) {
                     show(image, result);
                 }
             }

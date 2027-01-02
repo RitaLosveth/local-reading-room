@@ -89,6 +89,7 @@ final class ReaderImageViewer {
 
     static void show(Activity activity, String suggestedName, Supplier<byte[]> bytes, Runnable onDismiss) {
         Dialog dialog = new Dialog(activity, R.style.AppViewer_Image);
+        ProtectedActivity.protectDialog(activity, dialog);
         FrameLayout frame = new FrameLayout(activity);
         ZoomImage image = new ZoomImage(activity);
         frame.addView(image, new FrameLayout.LayoutParams(-1, -1));

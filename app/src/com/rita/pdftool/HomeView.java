@@ -1218,7 +1218,7 @@ public class HomeView extends LinearLayout {
             // 存进去的路径做过 U+0001 / 反斜杠转义，直接 split 会漏掉还原，
             // 含这些字符的路径会被劈成两半或变成不存在的路径。
             for (String p : Prefs.splitPathList(raw)) {
-                if (p.isEmpty() || Prefs.isTransientPath(p)) continue;
+                if (p.isEmpty() || PrivacyScope.hidden(p) || Prefs.isTransientPath(p)) continue;
                 // 旧版本把漫画（压缩包 / 图片文件夹）写进最近的历史记录，读时一并滤掉
                 if (!Util.isPdfName(p)) continue;
                 // 「最近」只显示仍在原位置的文件；重新定位留给收藏和备份入口。

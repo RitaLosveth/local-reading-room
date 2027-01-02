@@ -141,7 +141,7 @@ public class ScanCache {
                 String[] parts = line.split("\t");
                 if (parts.length < 3) continue;
                 String path = unescape(parts[0]);
-                if (path.isEmpty()) continue;
+                if (path.isEmpty() || PrivacyScope.hidden(path)) continue;
                 File entry = new File(path);
                 if (!matchesKind(entry, kind)) {
                     // 文件没了 → 这份缓存已经和真实目录对不上
@@ -271,6 +271,11 @@ public class ScanCache {
         });
     }
 
+    static void visibilityChanged() {
+        for (int i = 0; i < 3; i++) ROOT_EPOCH.incrementAndGet(i);
+        REVISION.incrementAndGet();
+    }
+
     static int rootEpoch(int scope) { return ROOT_EPOCH.get(scope); }
 
     static synchronized void invalidateRoot(Context c, int scope) {
@@ -343,7 +348,7 @@ public class ScanCache {
         Writer w = new OutputStreamWriter(new FileOutputStream(target), UTF8);
         try {
             w.write("v" + VERSION + "\n");
-            w.write(Long.toString(System.currentTimeMillis()));
+            w.write(Long.toString(PrivacyScope.current.locked ? 0L : System.currentTimeMillis()));
             w.write("\n");
             for (File f : files) {
                 w.write(escape(f.getAbsolutePath()));

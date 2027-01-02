@@ -175,6 +175,12 @@ final class VideoHistory {
     private String cachedFavRaw;
     private List<Entry> cachedFav;
 
+    List<Entry> visibleEntries(boolean favorite) {
+        List<Entry> result = favorite ? favorites() : entries();
+        if (PrivacyScope.current.locked) result.removeIf(entry -> LocalDocuments.hidden(entry.uri));
+        return result;
+    }
+
     List<Entry> entries() {
         String raw = prefs.getString(KEY, "[]");
         if (raw.equals(cachedRecentRaw) && cachedRecent != null) return new ArrayList<>(cachedRecent);
@@ -282,6 +288,7 @@ final class VideoHistory {
     String libraryScope(java.util.Map<String, String> blocked) {
         StringBuilder sb = new StringBuilder();
         sb.append(prefs.getString(TREE, ""));
+        if (PrivacyScope.current.locked) sb.append("\nprivate:").append(PrivacyScope.current.roots);
         if (blocked != null && !blocked.isEmpty()) {
             List<String> keys = new ArrayList<>(blocked.keySet());
             java.util.Collections.sort(keys);

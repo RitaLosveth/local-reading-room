@@ -80,7 +80,7 @@ final class VideoShelf extends LinearLayout {
         blocks = new VideoFolderBlocks(host);
         folderAdditions = new VideoFolderAdditions(host);
         settings = new VideoPrefs(host);
-        recent = new VideoHistorySnapshot(history.entries());
+        recent = new VideoHistorySnapshot(history.visibleEntries(false));
         rebuildWatchedIndex();
         setOrientation(VERTICAL);
         setBackgroundColor(Palette.canvasBg(host));
@@ -205,7 +205,7 @@ final class VideoShelf extends LinearLayout {
     }
 
     private void refreshHistory() {
-        recent = new VideoHistorySnapshot(history.entries());
+        recent = new VideoHistorySnapshot(history.visibleEntries(false));
         rebuildWatchedIndex();
         for (ShelfPage view : pages) {
             if (view == null) continue;
@@ -217,7 +217,7 @@ final class VideoShelf extends LinearLayout {
 
     private void rebuildWatchedIndex() {
         Map<String, VideoHistory.Entry> map = new java.util.HashMap<>();
-        for (VideoHistory.Entry entry : history.favorites()) indexWatched(map, entry);
+        for (VideoHistory.Entry entry : history.visibleEntries(true)) indexWatched(map, entry);
         for (VideoHistory.Entry entry : recent.entries) indexWatched(map, entry);
         watchedByKey = map;
     }
@@ -408,7 +408,7 @@ final class VideoShelf extends LinearLayout {
         void bindHistory() {
             boolean favorite = ShelfSwipeOrder.isFavorites(index);
             contents.clear();
-            for (VideoHistory.Entry entry : favorite ? history.favorites() : recent.entries) {
+            for (VideoHistory.Entry entry : favorite ? history.visibleEntries(true) : recent.entries) {
                 if (!favorite && !VideoHistorySnapshot.matches(entry, index)) continue;
                 Item item = new Item(entry.uri, entry.title, false, 0);
                 // Saving new progress already updates the favorite; no need to reread history for every row.
@@ -652,8 +652,8 @@ final class VideoShelf extends LinearLayout {
         }
 
         private List<VideoHistory.Entry> savedVideos() {
-            List<VideoHistory.Entry> saved = history.entries();
-            saved.addAll(history.favorites());
+            List<VideoHistory.Entry> saved = history.visibleEntries(false);
+            saved.addAll(history.visibleEntries(true));
             return saved;
         }
 

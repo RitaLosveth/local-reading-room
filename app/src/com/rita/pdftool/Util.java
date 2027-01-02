@@ -655,7 +655,7 @@ public class Util {
             for (File f : kids) {
                 String n = f.getName();
                 if (n.startsWith(".")) continue;
-                if (Prefs.isTransientPath(f.getAbsolutePath())) continue;
+                if (PrivacyScope.hidden(f.getAbsolutePath()) || Prefs.isTransientPath(f.getAbsolutePath())) continue;
                 boolean valid = scope == Prefs.SCOPE_COMIC
                         ? (f.isFile() && isComicContainerName(n)) || ImageFolder.isComicFolder(f)
                         : f.isFile() && (scope == Prefs.SCOPE_NOVEL ? isNovelName(n) : isPdfName(n));
@@ -712,7 +712,7 @@ public class Util {
         int step = forward ? 1 : -1;
         for (int i = idx + step; i >= 0 && i < snapshot.size(); i += step) {
             File candidate = new File(snapshot.get(i));
-            if (candidate.isFile() && visible.test(candidate)) return candidate;
+            if (!PrivacyScope.hidden(candidate.getAbsolutePath()) && candidate.isFile() && visible.test(candidate)) return candidate;
         }
         return null;
     }
@@ -869,7 +869,7 @@ public class Util {
     private static void walkMode(File dir, int depth, int maxDepth, int maxCount, List<File> out,
                                  ScanProgress cb, int[] counters, int mode, boolean allowRootComic,
                                  java.util.function.Predicate<String> matches) {
-        if (dir == null || depth > maxDepth || out.size() >= maxCount) return;
+        if (dir == null || depth > maxDepth || out.size() >= maxCount || PrivacyScope.hidden(dir.getAbsolutePath())) return;
         if (cb != null && (cb.cancelled() || cb.skipDirectory(dir))) return;
         // 用户排除的目录整棵跳过（网盘缓存、下载临时目录等）
         // 1.21.8：PDF 与漫画各有一份名单；1.23.0 起小说也有自己的一份

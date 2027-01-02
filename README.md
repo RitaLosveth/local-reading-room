@@ -2,11 +2,15 @@
 
 本地阅览室是一个面向 Android 的离线阅读器和播放器。用同一个应用整理手机上的 PDF、漫画、小说和视频，收藏喜欢的内容，并从上次的位置接着读或看。应用无需注册，无广告，阅读进度和观看记录保存在本机。
 
+## 隐私与安全
+
+在「更多 → 隐私与安全」设置应用锁、后台锁定时间、隐私目录、封面隐藏、最近任务遮挡、防截图和三指快速回首页。所有保护默认关闭，验证由系统完成。目录以本地路径识别，仅在本应用中隐藏，不加密文件，也不保护其他应用、系统选择器和手动导出的备份。更换路径后需重新设置。详见[使用说明](dist/使用说明.txt)。
+
 ## 下载与安装
 
-源码版本 **1.34.0**（202），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
+源码版本 **1.35.0**（203），支持 Android 7.0 及以上的 ARM64 设备（`arm64-v8a`）。
 
-**[下载 v1.34.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.34.0/local-reading-room-v1.34.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
+**[下载 v1.35.0 签名 APK](https://github.com/RitaLosveth/local-reading-room/releases/download/v1.35.0/local-reading-room-v1.35.0.apk)** · [最新正式版与校验值](https://github.com/RitaLosveth/local-reading-room/releases/latest) · [更新日志](CHANGELOG.md)
 
 下载后在手机上打开 APK，按系统提示授权安装。已安装同签名版本的用户可以覆盖安装，继续使用原有的进度和收藏。
 

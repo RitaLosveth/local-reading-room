@@ -206,7 +206,7 @@ final class WorkspaceView extends LinearLayout {
         out.putInt("search.status", filterStatus);
         out.putInt("search.bytes", filterBytes);
         out.putBoolean("search.onlyFavorites", onlyFavorites);
-        out.putString("workspace.query", query); out.putBoolean("workspace.allRecent", allRecent);
+        out.putString("workspace.query", PrivacyScope.current.unlocked ? "" : query); out.putBoolean("workspace.allRecent", allRecent);
         out.putInt("workspace.legacyTab", host.workspaceShelfTab(legacyType));
     }
     boolean showingLegacy() { return legacyType >= 0; }
@@ -462,7 +462,7 @@ final class WorkspaceView extends LinearLayout {
                                 add(action("查看全部最近记录（" + items.size() + "）", this::compactRecent), 12);
                                 break;
                             case "阅读统计":
-                                add(action("今日 " + Prefs.formatDuration(ReadingStats.today(host)) + " · 阅读统计",
+                                add(action(PrivacyScope.current.locked ? "阅读统计 · 验证后查看" : "今日 " + Prefs.formatDuration(ReadingStats.today(host)) + " · 阅读统计",
                                         () -> ReadingStats.show(host)), 12);
                                 break;
                             case "快捷入口": homeShortcuts(); break;
@@ -522,6 +522,7 @@ final class WorkspaceView extends LinearLayout {
         List<Item> selected = new ArrayList<>(HomeResumePins.LIMIT);
         for (HomeResumePins.Pin pin : resumePins.entries()) {
             if (kind >= 0 && pin.kind != kind) continue;
+            if (pin.video == null ? PrivacyScope.hidden(pin.path) : LocalDocuments.hidden(pin.video.uri)) continue;
             Item item = pin.video == null ? bookItem(pin.kind, pin.path) : videoItem(pin.video);
             if (pin.series) {
                 for (Item last : items) {
@@ -603,7 +604,7 @@ final class WorkspaceView extends LinearLayout {
                 files.sort((a,b) -> VideoDirectory.compareVideos(a.name,a.modified,a.bytes,b.name,b.modified,b.bytes,mode));
                 VideoHistory history = new VideoHistory(host);
                 java.util.Map<String,VideoHistory.Entry> recent = new java.util.HashMap<>();
-                for (VideoHistory.Entry e : history.entries()) recent.put(VideoHistory.fastKey(e.uri),e);
+                for (VideoHistory.Entry e : history.visibleEntries(false)) recent.put(VideoHistory.fastKey(e.uri),e);
                 for (VideoDirectory.Child file : files) {
                     if (cancelled.getAsBoolean()) return item;
                     VideoHistory.Entry old = recent.get(VideoHistory.fastKey(file.uri));
@@ -748,10 +749,10 @@ final class WorkspaceView extends LinearLayout {
     private void filterResults(List<Item> items, int status, int size, boolean starred) {
         VideoHistory history = new VideoHistory(host);
         java.util.Map<String,VideoHistory.Entry> progress = new java.util.HashMap<>();
-        if (status != 0) for (VideoHistory.Entry entry : history.entries())
+        if (status != 0) for (VideoHistory.Entry entry : history.visibleEntries(false))
             progress.put(VideoHistory.fastKey(entry.uri), entry);
         java.util.Set<String> favorites = new java.util.HashSet<>();
-        if (starred) for (VideoHistory.Entry entry : history.favorites())
+        if (starred) for (VideoHistory.Entry entry : history.visibleEntries(true))
             favorites.add(LibraryInventory.videoKey(entry.uri));
         items.removeIf(item -> {
             if (Thread.currentThread().isInterrupted()) throw new java.util.concurrent.CancellationException();
@@ -1507,14 +1508,14 @@ final class WorkspaceView extends LinearLayout {
             List<String> paths = favorites ? Prefs.getFavList(scope) : Prefs.splitPathList(raw[scope]);
             int order = paths.size();
             for (String path : paths) {
-                if (path.isEmpty() || (!favorites && !new File(path).exists())) continue;
+                if (path.isEmpty() || PrivacyScope.hidden(path) || (!favorites && !new File(path).exists())) continue;
                 Item item = bookItem(scope, path);
                 if (item.opened <= 0) item.opened = --order;
                 unique.put(scope + ":" + path, item);
             }
         }
         if (kind < 0 || kind == 3) {
-            VideoHistory history = new VideoHistory(host); List<VideoHistory.Entry> entries = favorites ? history.favorites() : history.entries();
+            VideoHistory history = new VideoHistory(host); List<VideoHistory.Entry> entries = history.visibleEntries(favorites);
             int index = entries.size();
             for (VideoHistory.Entry entry : entries) {
                 Item item = videoItem(entry);

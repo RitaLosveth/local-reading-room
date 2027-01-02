@@ -169,6 +169,7 @@ public class ThumbLoader {
 
     /** 同步取内存缓存（主线程零文件 IO，命中返回，未命中返回 null） */
     public static Bitmap peek(String path, int targetW) {
+        if (PrivacyScope.hideCover(path)) return null;
         if (path == null || cache == null) return null;
         Bitmap bm = cache.get(path);
         return (bm != null && !bm.isRecycled()) ? bm : null;
@@ -227,7 +228,7 @@ public class ThumbLoader {
     }
 
     private static void load(final String path, final int targetW, final Callback cb, boolean visible) {
-        if (path == null || path.isEmpty() || cb == null) return;
+        if (path == null || path.isEmpty() || cb == null || PrivacyScope.hideCover(path)) return;
         if (isTxt(path)) return;
         if (cache == null) init();
 
@@ -381,6 +382,7 @@ public class ThumbLoader {
                 for (Callback c : targets) loadVisible(path,CANONICAL_W,c);
                 return;
             }
+            if (PrivacyScope.hideCover(path)) return;
             for (Callback c : targets) {
                 try { c.onThumb(path, result); } catch (Throwable ignored) { }
             }

@@ -2012,6 +2012,7 @@ public class Prefs {
     private static final String[][] EXCL_CACHE_DIRS = new String[3][];
 
     public static boolean isExcluded(String dirPath, int scope) {
+        if (PrivacyScope.hidden(dirPath)) return true;
         if (dirPath == null) return false;
         int idx = scope == SCOPE_COMIC ? 1 : scope == SCOPE_NOVEL ? 2 : 0;
         String raw = getExcludedRaw(scope);

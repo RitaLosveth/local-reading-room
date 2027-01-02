@@ -132,7 +132,7 @@ final class CollectionsPanel {
         List<String> destinations = new ArrayList<>(data.folders.keySet());
         destinations.remove(from);
         List<String> labels = new ArrayList<>();
-        for (String name : destinations) labels.add(name + "  ·  " + data.folders.get(name).size());
+        for (String name : destinations) labels.add(name + "  ·  " + visible(name).size());
         labels.add("＋ 新建收藏夹");
         Consumer<String> add = name -> {
             if (from == null) {
@@ -164,7 +164,7 @@ final class CollectionsPanel {
     void showAll() {
         List<String> names = new ArrayList<>(data.folders.keySet());
         List<String> labels = new ArrayList<>();
-        for (String name : names) labels.add(name + "  ·  " + data.folders.get(name).size() + " 项");
+        for (String name : names) labels.add(name + "  ·  " + visible(name).size() + " 项");
         AlertDialog.Builder b = AppDialogs.builder(host).setTitle("我的收藏夹")
                 .setPositiveButton("新建", (d,i) -> editName(null, this::show)).setNegativeButton("关闭", null);
         if (names.isEmpty()) b.setMessage("新建收藏夹后，长按书籍或视频即可加入。");
@@ -192,8 +192,15 @@ final class CollectionsPanel {
         else host.openPdf(value);
     }
 
-    private void show(String name) {
+    private List<String> visible(String name) {
         List<String> refs = new ArrayList<>(data.folders.get(name));
+        if (PrivacyScope.current.locked) refs.removeIf(ref -> ref.startsWith("3:")
+                ? LocalDocuments.hidden(Uri.parse(ref.substring(2))) : PrivacyScope.hidden(ref.substring(2)));
+        return refs;
+    }
+
+    private void show(String name) {
+        List<String> refs = visible(name);
         String[] labels = new String[refs.size()];
         for (int i=0;i<labels.length;i++) labels[i] = display(refs.get(i));
         AlertDialog.Builder b = AppDialogs.builder(host).setTitle(name + " · " + labels.length)
@@ -213,7 +220,11 @@ final class CollectionsPanel {
                                     .setPositiveButton("返回",(x,y) -> show(name)).show(); return;
                         }
                         if (which==5) data.folders.get(name).remove(ref);
-                        else data.reorder(name,ref,which==0 ? 0 : which==1 ? i-1 : i+1);
+                        else {
+                            int target = which == 0 ? 0 : which == 1 ? i - 1 : i + 1;
+                            if (target >= 0 && target < refs.size())
+                                data.reorder(name,ref,new ArrayList<>(data.folders.get(name)).indexOf(refs.get(target)));
+                        }
                         save(); show(name);
                     }).setNegativeButton("取消",(d,w)->show(name)).show();
             return true;
@@ -225,6 +236,7 @@ final class CollectionsPanel {
                 new String[]{"重命名", "多选移动或移除", "删除收藏夹"}, (d,i) -> {
                     if (i==0) { editName(name,this::show); return; }
                     if (i==2) {
+                        if (refs.size() != data.folders.get(name).size()) { host.promptPrivateFolders(); return; }
                         AppDialogs.builder(host).setTitle("删除收藏夹？").setMessage("移除「" + name + "」中的引用，原文件、其他收藏夹和进度都保留。")
                                 .setPositiveButton("删除收藏夹",(x,y)-> { data.folders.remove(name); save(); showAll(); })
                                 .setNegativeButton("取消",null).show(); return;

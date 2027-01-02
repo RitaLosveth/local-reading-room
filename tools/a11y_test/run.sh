@@ -56,6 +56,7 @@ javac -encoding UTF-8 -nowarn -cp "$PLATFORM" -d "$OUT" \
       "$PROJ/app/src/com/rita/pdftool/NovelPaper.java" \
       "$PROJ/app/src/com/rita/pdftool/NovelTypography.java" \
       "$PROJ/app/src/com/rita/pdftool/BookRecordStore.java" \
+      "$PROJ/app/src/com/rita/pdftool/PrivacyScope.java" \
       "$PROJ/app/src/com/rita/pdftool/Prefs.java" \
       "$PROJ/app/src/com/rita/pdftool/BackupFormat.java" \
       "$PROJ/app/src/com/rita/pdftool/BookRelink.java" \

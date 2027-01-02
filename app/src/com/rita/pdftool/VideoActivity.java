@@ -30,7 +30,7 @@ import android.view.SurfaceHolder;
 import com.rita.pdftool.VideoPlayback.Track;
 
 /** 内置播放器。仅在用户明确选择后台听视频时交给音频服务。 */
-public final class VideoActivity extends Activity implements VideoPlayback.Listener {
+public final class VideoActivity extends ProtectedActivity implements VideoPlayback.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private static final int PICK_REPLACEMENT = 7301, PICK_REPLACEMENT_FOLDER = 7302;
     private static final java.util.concurrent.Executor DIRECTORY_IO = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
@@ -133,10 +133,8 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         return intent;
     }
 
-    @Override protected void onCreate(Bundle state) {
-        super.onCreate(state);
+    @Override protected void createContent(Bundle state) {
         sessionMode = new ReadingSession(this, state);
-        Prefs.init(this);
         Intent launch = getIntent();
         uri = launch.getData();
         boolean externalView = Intent.ACTION_VIEW.equals(launch.getAction());
@@ -631,8 +629,9 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         return prepared && !completed && duration > 0 && playbackState != null && playbackState.seekable;
     }
 
-    @Override protected void onResume() {
-        super.onResume();
+    @Override protected boolean privateContent() { return LocalDocuments.hidden(uri); }
+
+    @Override protected void resumeContent() {
         foreground = true;
         if (audioGuard != null) audioGuard.registerNoisyReceiver();
         if (surface != null) {
@@ -652,6 +651,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override protected void onPause() {
+        if (!hasContent()) { super.onPause(); return; }
         if (!inPip && !enteringPip) pauseSession();
         super.onPause();
     }
@@ -769,6 +769,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
+        if (!hasContent()) { super.onSaveInstanceState(out); return; }
         sessionMode.save(out);
         capturePosition();
         out.putInt("position", completed ? 0 : position);
@@ -1279,7 +1280,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         }
         labels.add("外挂字幕 · 文件、样式与同步");
         actions.add(captions::menu);
-        if (prepared && !completed) {
+        if (!Protection.sensitive() && prepared && !completed) {
             labels.add("后台听本集 · 通知可控制");
             actions.add(this::listen);
         }
@@ -1317,6 +1318,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void switchEpisode(Uri target, boolean start) {
+        if (LocalDocuments.hidden(target)) return;
         // Lock blocks manual controls, not automatic same-folder playback.
         if (target == null || isFinishing() || isDestroyed()) return;
         if (prepared) { capturePosition(); store(); }
@@ -1374,8 +1376,14 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
         }
     }
 
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
+    @Override protected void contentResult(int request, int result, Intent data) {
+        if (result == RESULT_OK && data != null && LocalDocuments.hidden(data.getData())) {
+            verify("验证后访问所选文件", () -> {
+                Protection.unlockFolders();
+                contentResult(request, result, data);
+            }, () -> Toast.makeText(this,"未打开所选文件",Toast.LENGTH_SHORT).show());
+            return;
+        }
         if (request == VideoCaptions.PICK) {
             if (uri!=null && uri.equals(pickingCaptionFor)) {
                 autoplay=wasPlayingBeforePicker;
@@ -1503,6 +1511,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private void listen() {
+        if (Protection.sensitive()) { Toast.makeText(this,"保护期间不支持后台听视频",Toast.LENGTH_SHORT).show(); return; }
         if (!prepared || completed || playback==null) return;
         capturePosition();
         int track=-1;
@@ -1531,7 +1540,7 @@ public final class VideoActivity extends Activity implements VideoPlayback.Liste
     }
 
     private boolean supportsPip() {
-        return android.os.Build.VERSION.SDK_INT >= 26
+        return !Protection.sensitive() && android.os.Build.VERSION.SDK_INT >= 26
                 && getPackageManager().hasSystemFeature("android.software.picture_in_picture");
     }
 

@@ -25,7 +25,8 @@ final class LibrarySearch {
         }
         String needle = lower(query);
         List<File> result = new ArrayList<>();
-        for (int i = 0; i < names.length; i++) if (names[i].contains(needle)) result.add(ordered.get(i));
+        for (int i = 0; i < names.length; i++) if (names[i].contains(needle)
+                && !PrivacyScope.hidden(ordered.get(i).getAbsolutePath())) result.add(ordered.get(i));
         return result;
     }
 

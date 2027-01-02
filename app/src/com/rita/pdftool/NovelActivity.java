@@ -124,8 +124,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     private String tempCopy = null;
 
     @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
+    protected void createContent(Bundle b) {
         sessionMode = new ReadingSession(this, b);
         setContentView(R.layout.activity_novel);
         AppDialogs.styleReaderLoading(findViewById(R.id.loading_panel));
@@ -198,6 +197,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
+        if (!hasContent()) { super.onSaveInstanceState(out); return; }
         sessionMode.save(out);
         super.onSaveInstanceState(out);
         chromeLock.save(out);
@@ -1423,8 +1423,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
         stylePanel.showInline(findViewById(R.id.reader_style_slot), currentBrightness(), this::previewBrightness);
     }
 
-    @Override protected void onActivityResult(int request, int result, Intent data) {
-        super.onActivityResult(request, result, data);
+    @Override protected void contentResult(int request, int result, Intent data) {
         if (request == PICK_PAPER && result == RESULT_OK && data != null && data.getData() != null)
             background.load(data.getData(), PICK_PAPER);
         if (request == PICK_FONT && stylePanel != null && result == RESULT_OK && data != null && data.getData() != null)
@@ -1681,9 +1680,9 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     private Prefs.NovelStyle appliedResumeStyle;
 
-    @Override
-    protected void onResume() {
-        super.onResume();
+    @Override protected boolean privateContent() { return PrivacyScope.hidden(path); }
+
+    @Override protected void resumeContent() {
         readerResumed = true;
         followSpeech();
         ui.removeCallbacks(paceTick);
@@ -1711,6 +1710,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     @Override
     protected void onPause() {
+        if (!hasContent()) { super.onPause(); return; }
         super.onPause();
         readerResumed = false;
         study.reset();
@@ -1726,8 +1726,8 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
     protected void onDestroy() {
         if (stylePanel != null) stylePanel.dismiss();
         if (volumeDialog != null) volumeDialog.dismiss();
-        study.close();
-        background.close();
+        if (study != null) study.close();
+        if (background != null) background.close();
         if (txtSupport != null) txtSupport.cancel();
         if (isFinishing()) NovelSpeechService.stopReading(path);
         super.onDestroy();
@@ -1748,6 +1748,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     @Override
     public void onBackPressed() {
+        if (!contentReady()) { finish(); return; }
         if (stylePanel != null) {
             stylePanel.dismiss();
             return;
@@ -1758,8 +1759,7 @@ public class NovelActivity extends BaseActivity implements NovelTextView.Listene
 
     /** 外部（文件管理器 / 其他应用）打开小说时走这条 */
     @Override
-    protected void onNewIntent(Intent intent) {
-        super.onNewIntent(intent);
+    protected void switchContent(Intent intent) {
         if (intent == null) return;
         if (stylePanel != null) stylePanel.dismiss();
         if (volumeDialog != null) volumeDialog.dismiss();

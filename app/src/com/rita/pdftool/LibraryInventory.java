@@ -78,12 +78,12 @@ final class LibraryInventory {
     private void annotate() {
         for (HomeResumePins.Pin pin : new HomeResumePins(app).entries())
             if (pin.video != null) watched.put(videoKey(pin.video.uri), pin.video);
-        for (VideoHistory.Entry e : history.favorites()) {
+        for (VideoHistory.Entry e : history.visibleEntries(true)) {
             String key = videoKey(e.uri);
             favoriteVideos.add(key);
             watched.put(key, e);
         }
-        for (VideoHistory.Entry e : history.entries()) watched.put(videoKey(e.uri), e);
+        for (VideoHistory.Entry e : history.visibleEntries(false)) watched.put(videoKey(e.uri), e);
         for (int k = 0; k < VIDEO; k++) favorites.add(new HashSet<>(Prefs.getFavList(k)));
         int count = 0;
         for (Entry file : files) {
@@ -117,7 +117,7 @@ final class LibraryInventory {
                 LibraryCheck.check(monitor);
                 List<String> old = new ArrayList<>(favorites.get(k));
                 old.addAll(Prefs.splitPathList(recent[k]));
-                old.removeIf(Prefs::isTransientPath);
+                old.removeIf(path -> PrivacyScope.hidden(path) || Prefs.isTransientPath(path));
                 List<File> current = new ArrayList<>();
                 for (Entry file : files) if (file.kind == k) current.add(new File(file.path));
                 moved.putAll(BookRelink.fromScan(old, current));
@@ -175,6 +175,7 @@ final class LibraryInventory {
 
     private int allowed(File dir, int mask) {
         String path = dir.getAbsolutePath();
+        if (PrivacyScope.hidden(path)) return 0;
         for (int k = 0; k < VIDEO; k++)
             if ((mask & 1 << k) != 0 && Prefs.isExcluded(path, k)) mask &= ~(1 << k);
         if ((mask & 8) != 0 && VideoFolderBlocks.blocksPath(path, blocked)) mask &= ~8;

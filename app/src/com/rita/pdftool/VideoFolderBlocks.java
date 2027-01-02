@@ -45,6 +45,7 @@ final class VideoFolderBlocks {
     }
 
     static boolean blocks(Uri uri, Map<String, String> entries) {
+        if (LocalDocuments.hidden(uri)) return true;
         if (entries.isEmpty()) return false;
         String key = key(uri);
         return key.startsWith("path:") ? blocksPath(key.substring(5), entries) : entries.containsKey(key);

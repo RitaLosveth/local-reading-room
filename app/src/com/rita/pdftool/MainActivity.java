@@ -335,7 +335,7 @@ public class MainActivity extends BaseActivity {
                 : scope == Prefs.SCOPE_COMIC ? Prefs.getComicRecentRaw() : Prefs.getNovelRecentRaw();
         java.util.List<String> saved = new java.util.ArrayList<>(Prefs.getFavList(scope));
         saved.addAll(Prefs.splitPathList(recent));
-        saved.removeIf(Prefs::isTransientPath);
+        saved.removeIf(path -> PrivacyScope.hidden(path) || Prefs.isTransientPath(path));
         new Thread(() -> {
             java.util.Map<String, java.util.List<java.io.File>> candidates = BookRelink.fromScan(saved, scanned);
             if (!candidates.isEmpty()) runOnUiThread(() -> {
@@ -345,6 +345,7 @@ public class MainActivity extends BaseActivity {
     }
 
     void offerRelocate(String path, int scope) {
+        if (PrivacyScope.hidden(path)) { promptPrivateFolders(); return; }
         boolean folderComic = scope == Prefs.SCOPE_COMIC && !Util.isComicContainerName(path);
         android.app.AlertDialog.Builder dialog = AppDialogs.builder(this).setTitle("文件已移动或找不到")
                 .setMessage(Util.displayName(path) + "\n\n请选择同一本书的新位置。原有进度和收藏会接过去，不会修改文件。")
@@ -436,10 +437,46 @@ public class MainActivity extends BaseActivity {
         return true;
     }
 
+    private static final int PICK_PRIVATE_FOLDER = 1030;
+
+    void choosePrivateFolder() {
+        launchPicker(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), PICK_PRIVATE_FOLDER);
+    }
+
+    private void protectFolder(Uri uri) {
+        String path = LocalDocuments.path(uri, true);
+        if (path == null || !new java.io.File(path).isDirectory() || "/".equals(path)) {
+            toast("请选择手机或存储卡中的本地文件夹");
+            return;
+        }
+        if (PrivacyScope.current.contains(path)) { toast("该目录已受保护"); return; }
+        verify("将所选目录设为隐私目录", () -> {
+            java.util.List<String> roots = new java.util.ArrayList<>(PrivacyScope.current.roots);
+            roots.add(path);
+            Protection.saveRoots(this, roots);
+            toast("已保护所选目录及子目录");
+            recreate();
+        }, () -> toast("未添加目录"));
+    }
+
+    private boolean statsAfterUnlock;
+
+    void promptPrivateFolders() { promptPrivateFolders(false); }
+
+    void promptPrivateFolders(boolean openStats) {
+        verify("解锁隐私目录", () -> {
+            Protection.unlockFolders();
+            statsAfterUnlock = openStats;
+            toast("隐私目录已解锁");
+            recreate();
+        }, () -> toast("保持锁定"));
+    }
+
     private static final int PICK_SCAN_ROOT = 1020;
 
     void chooseScanRoot(int scope, String title) {
         String current = Prefs.scanRoot(scope);
+        if (PrivacyScope.hidden(current)) { promptPrivateFolders(); return; }
         android.app.AlertDialog.Builder dialog = AppDialogs.builder(this).setTitle(title + "扫描目录")
                 .setMessage("当前：" + (current.isEmpty() ? "全局扫描（共享存储；" + Util.scanScopeLabel() + "）" : current)
                         + "\n\n指定后只扫描所选目录及其子目录。不移动文件，也不改变最近、收藏或进度。")
@@ -525,8 +562,7 @@ public class MainActivity extends BaseActivity {
             new java.util.concurrent.atomic.AtomicBoolean();
 
     @Override
-    protected void onCreate(Bundle b) {
-        super.onCreate(b);
+    protected void createContent(Bundle b) {
         if (b != null) videoRelinkKey = b.getString("video_relink_key");
         if (b != null) { movedBook = b.getString("moved_book"); movedScope = b.getInt("moved_scope"); }
         Debug.init(this);
@@ -556,6 +592,8 @@ public class MainActivity extends BaseActivity {
         workspace = new WorkspaceView(this, content, b);
         ((FrameLayout) root).addView(workspace, 0, new FrameLayout.LayoutParams(-1, -1));
         getWindow().setNavigationBarColor(Palette.navigation(this));
+        if (b != null && b.getBoolean("open_stats") && PrivacyScope.current.unlocked)
+            workspace.post(() -> ReadingStats.show(this));
         if (b != null && b.getBoolean("appearance_glow")) {
             workspace.postOnAnimation(() -> PageMotion.themeGlow(workspace));
         }
@@ -854,8 +892,10 @@ public class MainActivity extends BaseActivity {
 
     @Override
     protected void onSaveInstanceState(Bundle out) {
+        if (!hasContent()) { super.onSaveInstanceState(out); return; }
         super.onSaveInstanceState(out);
         if (workspace != null) workspace.save(out);
+        if (statsAfterUnlock) out.putBoolean("open_stats", true);
         if (appearanceGlow) out.putBoolean("appearance_glow", true);
         out.putString("video_relink_key", videoRelinkKey);
         out.putInt(STATE_TAB, current);
@@ -1239,6 +1279,7 @@ public class MainActivity extends BaseActivity {
 
     @Override
     protected void onPause() {
+        if (!hasContent()) { super.onPause(); return; }
         updates.pause(this);
         super.onPause();
         // ⚠️ 1.12.7 修：这条提示只服务「刚刚那一下排除」，不该跟着用户
@@ -1252,8 +1293,7 @@ public class MainActivity extends BaseActivity {
 
     /** 从阅读器返回后刷新首页（最近记录可能新增了） */
     @Override
-    protected void onResume() {
-        super.onResume();
+    protected void resumeContent() {
         if (activeCheck != null) activeCheck.onResume();
         updates.resume(this);
         if (workspace != null) workspace.refresh();
@@ -1286,6 +1326,7 @@ public class MainActivity extends BaseActivity {
      */
     @Override
     public void onBackPressed() {
+        if (!contentReady()) { finish(); return; }
         if (handlePageBack()) {
             // 页面内部消费了这次返回：上一次「再按一次」的待生效状态必须作废。
             // 否则「进文件夹 → 退回来 → 再按一下」会直接退出，等于少了一次确认。
@@ -1340,8 +1381,20 @@ public class MainActivity extends BaseActivity {
     }
 
     @Override
-    protected void onActivityResult(int req, int res, Intent data) {
-        super.onActivityResult(req, res, data);
+    protected void contentResult(int req, int res, Intent data) {
+        if (req == PICK_PRIVATE_FOLDER) {
+            if (res == RESULT_OK && data != null && data.getData() != null) protectFolder(data.getData());
+            return;
+        }
+        if ((req == PICK_MOVED_BOOK || req == PICK_MOVED_PARENT || req == PICK_VIDEO_RELINK
+                || req == PICK_RELINK_ROOT || req == PICK_VIDEO_RELINK_TREE)
+                && res == RESULT_OK && data != null && LocalDocuments.hidden(data.getData())) {
+            verify("验证后重新关联文件", () -> {
+                Protection.unlockFolders();
+                contentResult(req, res, data);
+            }, () -> toast("已取消关联"));
+            return;
+        }
         if (req == PICK_DEFAULT_NOVEL_FONT) {
             if (defaultNovelStyle != null && res == RESULT_OK && data != null && data.getData() != null)
                 defaultNovelStyle.importFont(data.getData());

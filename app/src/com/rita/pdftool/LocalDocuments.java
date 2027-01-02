@@ -55,6 +55,21 @@ final class LocalDocuments {
         } catch (RuntimeException ignored) { }
         return uri.getLastPathSegment();
     }
+    // A stream without a verifiable local path could be a second URI for a private file.
+    static boolean hidden(Uri uri) {
+        return PrivacyScope.current.locked && protectedUri(uri);
+    }
+
+    static boolean protectedUri(Uri uri) {
+        if (uri == null || PrivacyScope.current.roots.isEmpty()) return false;
+        String path = path(uri, false);
+        return path == null || PrivacyScope.current.contains(path);
+    }
+
+    static boolean hideCover(Uri uri) {
+        return (PrivacyScope.current.locked || PrivacyScope.current.concealCovers) && protectedUri(uri);
+    }
+
     /** Only the external-storage provider has a documented local volume/path form. */
     static String path(Uri uri, boolean tree) {
         if (uri == null) return null;

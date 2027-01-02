@@ -54,6 +54,7 @@ final class SpreadReader {
         degrees = prefs.getInt("angle."+key, 0);
         trim = prefs.getInt("trim."+key, 0);
         dialog = new Dialog(host, R.style.AppViewer_Image);
+        ProtectedActivity.protectDialog(host, dialog);
         image = new ReaderImageViewer.ZoomImage(host);
         bar = new LinearLayout(host);
         label = Ui.text(host, "读取中…", 13, Color.WHITE);
